@@ -122,6 +122,7 @@ import {
   PLAN_ENTRY,
   type PendingPlan,
   type PlanEntry,
+  parsePlanArgs,
   planHash,
   restorePendingPlan,
   SAFE_PLAN_PATH,
@@ -1110,9 +1111,9 @@ export default async function (pi: ExtensionAPI) {
   pi.registerCommand("plan", {
     description: "Plan approval: /plan approve [mode] (switch to the approve mode, or the named one, and implement the pending plan) | /plan status",
     handler: async (args, ctx) => {
-      const arg = args.trim().toLowerCase();
-      const [sub, mode, ...extra] = arg.split(/\s+/);
-      if (sub === "approve" && extra.length === 0) {
+      const cmd = parsePlanArgs(args);
+      if (cmd.action === "approve") {
+        const mode = cmd.mode;
         if (mode !== undefined && !hasMode(config.modes, mode)) {
           return ctx.ui.notify(`permission-mode: unknown mode "${mode}"; usage: /plan approve [${config.cycleOrder.join("|")}]`, "warning");
         }
@@ -1120,7 +1121,7 @@ export default async function (pi: ExtensionAPI) {
         await approvePlan(ctx, mode);
         return;
       }
-      if (arg === "" || arg === "status") {
+      if (cmd.action === "status") {
         return ctx.ui.notify(
           pendingPlan ? `permission-mode: pending plan: ${pendingPlan.path} (/plan approve to implement it)` : "permission-mode: no plan pending",
           "info",

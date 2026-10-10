@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvalMessage, DEFAULT_APPROVE_MESSAGE, restorePendingPlan, showPlanSucceeded, shownPlanPath } from "./plan-approval.ts";
+import { approvalMessage, DEFAULT_APPROVE_MESSAGE, parsePlanArgs, restorePendingPlan, showPlanSucceeded, shownPlanPath } from "./plan-approval.ts";
 
 test("approvalMessage: default template, {path} everywhere, empty template falls back", () => {
   assert.equal(approvalMessage(undefined, "plan/x.md"), "The plan in `plan/x.md` is approved. Implement it now.");
@@ -31,4 +31,14 @@ test("showPlanSucceeded / shownPlanPath: tool-reported errors count as failure; 
   assert.equal(shownPlanPath({ details: { path: "plan/real.md" } }, "plan/req.md"), "plan/real.md");
   assert.equal(shownPlanPath({ details: {} }, "plan/req.md"), "plan/req.md");
   assert.equal(shownPlanPath(undefined, "plan/req.md"), "plan/req.md");
+});
+
+test("parsePlanArgs: status, approve, approve <mode>; anything else is usage", () => {
+  assert.deepEqual(parsePlanArgs(""), { action: "status" });
+  assert.deepEqual(parsePlanArgs("  Status "), { action: "status" });
+  assert.deepEqual(parsePlanArgs("approve"), { action: "approve" });
+  assert.deepEqual(parsePlanArgs("APPROVE  Auto"), { action: "approve", mode: "auto" });
+  assert.deepEqual(parsePlanArgs("approve build extra"), { action: "usage" });
+  assert.deepEqual(parsePlanArgs("status now"), { action: "usage" });
+  assert.deepEqual(parsePlanArgs("go"), { action: "usage" });
 });
