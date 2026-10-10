@@ -47,6 +47,10 @@
         "approveMessage": {
           "type": "string",
           "description": "User message that starts the implementing turn; {path} is replaced by the plan path. Default: The plan in `{path}` is approved. Implement it now."
+        },
+        "approvePrompt": {
+          "type": "boolean",
+          "description": "false turns off the Accept / Decline prompt and the confirm on switching to the approve mode; /plan approve [mode] still works. Default: true."
         }
       }
     },

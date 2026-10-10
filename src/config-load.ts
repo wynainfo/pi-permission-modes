@@ -620,7 +620,7 @@ export function tightenShells(base: ShellsConfig | undefined, over: ShellsConfig
   return out;
 }
 
-/** The top-level `plan` block: string fields only, anything else dropped with a warning. */
+/** The top-level `plan` block: two string fields and one boolean, anything else dropped with a warning. */
 function sanitizePlan(raw: unknown, onError: OnError): PlanApprovalConfig | undefined {
   if (raw === undefined) return undefined;
   if (!isPlainObject(raw)) {
@@ -634,8 +634,12 @@ function sanitizePlan(raw: unknown, onError: OnError): PlanApprovalConfig | unde
     if (typeof v === "string") out[k] = v;
     else onError(`permission-mode: global config: plan.${k} must be a string; ignoring`);
   }
+  if (raw.approvePrompt !== undefined) {
+    if (typeof raw.approvePrompt === "boolean") out.approvePrompt = raw.approvePrompt;
+    else onError("permission-mode: global config: plan.approvePrompt must be a boolean; ignoring");
+  }
   for (const k of Object.keys(raw)) {
-    if (k !== "approveMode" && k !== "approveMessage") onError(`permission-mode: global config: unknown key plan.${k}; ignoring`);
+    if (k !== "approveMode" && k !== "approveMessage" && k !== "approvePrompt") onError(`permission-mode: global config: unknown key plan.${k}; ignoring`);
   }
   return out;
 }

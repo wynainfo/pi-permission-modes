@@ -1722,6 +1722,52 @@ test("plan approval: a missing approveMode warns once and disables A, B, and C; 
   }
 });
 
+test("plan approval: /plan approve <mode> approves into that mode; an unknown mode is refused", { skip }, async () => {
+  const h = await setup();
+  try {
+    await h.perm("plan");
+    await runWithShownPlan(h, "plan/2026-10-11_m.md", { endRun: false });
+    await h.pi.commands.get("plan")!("approve nope", h.ctx);
+    assert.match(h.ctx.notices.at(-1) ?? "", /unknown mode "nope"/);
+    assert.match(h.ctx.status, /^Plan Mode /);
+    assert.equal(h.pi.messages.length, 0);
+    await h.pi.commands.get("plan")!("approve Default", h.ctx);
+    assert.match(h.ctx.status, /^Default /);
+    assert.equal(h.ctx.confirmPrompts.length, 0);
+    assert.deepEqual(h.pi.messages.map((m) => m.content), [APPROVE_MSG("plan/2026-10-11_m.md")]);
+    const last = h.pi.entries.filter((e) => e.customType === "perm-plan").at(-1);
+    assert.deepEqual(last?.data, {}, "approval is recorded, so the plan is not offered again");
+    await h.pi.commands.get("plan")!("approve build extra", h.ctx);
+    assert.match(h.ctx.notices.at(-1) ?? "", /usage: \/plan approve \[mode\]/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("plan approval: approvePrompt false turns off A and B; /plan approve still works", { skip }, async () => {
+  const h = await setup();
+  try {
+    const piDir = path.join(h.agentDir, "permission-mode");
+    mkdirSync(piDir, { recursive: true });
+    writeFileSync(path.join(piDir, "permission-mode.json"), JSON.stringify({ plan: { approvePrompt: false } }));
+    await h.pi.emit("session_start", {}, h.ctx);
+    await h.perm("plan");
+    await runWithShownPlan(h, "plan/2026-10-11_n.md");
+    assert.equal(h.ctx.prompts.length, 0, "no Accept/Decline prompt (A)");
+    await h.perm("build");
+    assert.equal(h.ctx.confirmPrompts.length, 0, "no confirm on the switch (B)");
+    assert.equal(h.pi.messages.length, 0);
+    await h.pi.commands.get("plan")!("status", h.ctx);
+    assert.match(h.ctx.notices.at(-1) ?? "", /pending plan: plan\/2026-10-11_n\.md/);
+    await h.perm("plan");
+    await h.pi.commands.get("plan")!("approve yolo", h.ctx);
+    assert.match(h.ctx.status, /^YOLO /);
+    assert.deepEqual(h.pi.messages.map((m) => m.content), [APPROVE_MSG("plan/2026-10-11_n.md")]);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("plan approval: headless sessions get no prompt and no switch; the plan is still recorded", { skip }, async () => {
   const h = await setup({ hasUI: false, permFlag: "plan" });
   try {

@@ -59,6 +59,12 @@ export interface PlanApprovalConfig {
   approveMode?: string;
   /** The user message that starts the implementing turn; `{path}` is the plan path. */
   approveMessage?: string;
+  /**
+   * false: no Accept/Decline prompt after show_plan and no confirm on a
+   * manual switch into the approve mode, for when another extension or the
+   * user approves with `/plan approve [mode]`. Default true.
+   */
+  approvePrompt?: boolean;
 }
 
 export const DEFAULT_APPROVE_MODE = "build";

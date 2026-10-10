@@ -766,6 +766,13 @@ test("plan config: global strings are kept, wrong types and unknown keys warn, p
   assert.deepEqual(c2.plan, {});
   assert.ok(bad.errors.some((e) => /plan\.approveMode must be a string/.test(e)));
   bad.cleanup();
+  const flag = sandbox({ global: { plan: { approvePrompt: false } } });
+  assert.deepEqual(loadModeConfig(flag.cwd, flag.agentDir, (m) => flag.errors.push(m)).plan, { approvePrompt: false });
+  flag.cleanup();
+  const badFlag = sandbox({ global: { plan: { approvePrompt: "no" } } });
+  assert.deepEqual(loadModeConfig(badFlag.cwd, badFlag.agentDir, (m) => badFlag.errors.push(m)).plan, {});
+  assert.ok(badFlag.errors.some((e) => /plan\.approvePrompt must be a boolean/.test(e)));
+  badFlag.cleanup();
   const none = sandbox({});
   assert.equal(loadModeConfig(none.cwd, none.agentDir).plan, undefined);
   none.cleanup();
