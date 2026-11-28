@@ -135,6 +135,14 @@ export interface SandboxProfile {
    */
   insideRoots?: string[];
   /**
+   * macOS only. Unix socket paths sandboxed bash may connect to and bind
+   * (Seatbelt `subpath`), e.g. the ssh-agent socket. `~` expands, and the
+   * entry `$SSH_AUTH_SOCK` stands for the agent socket pi was started with.
+   * Forwarded, resolved, as the runtime's `network.allowUnixSockets`.
+   * Global config only; a project may remove entries, never add.
+   */
+  allowUnixSockets?: string[];
+  /**
    * macOS-only runtime options, forwarded to sandbox-runtime under their own
    * names and without effect on other platforms. Off unless set. Project
    * configs may set a key to false, never to true.

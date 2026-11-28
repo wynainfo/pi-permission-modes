@@ -24,6 +24,7 @@ config may do with the key ([configuration.md, Project config](configuration.md#
 | `network.allowedDomains` | string[] | package registries and GitHub | Hosts bash may reach; `*.example.com` wildcards and an optional `:port` suffix are accepted. Absent means no filtering ([network.md](network.md)) | may remove entries |
 | `network.deniedDomains` | string[] | `[]` | Hosts always refused, even when the network is open for the session | may add entries |
 | `insideRoots` | string[] | `[]` | Roots the bash escape heuristic treats as inside, for remote paths named in `ssh` commands and the like ([Inside roots](#inside-roots)). Bash only; no file-tool or sandbox access | may remove entries |
+| `allowUnixSockets` | string[] | `[]` | macOS only. Unix sockets sandboxed bash may connect to, such as `"$SSH_AUTH_SOCK"` for the ssh-agent ([Unix sockets](#unix-sockets)) | may remove entries |
 | `askOnBlockedHost` | boolean | true | Prompt live when bash tries a host outside the allowlist. `false` denies silently | may set `false` |
 | `allowLocalBinding` | boolean | true | A sandboxed command may listen on local ports and this machine may connect to them while the command runs; on macOS also direct loopback TCP, past the proxy ([Local binding](#local-binding)) | may set `false` |
 | `macos.enableWeakerNetworkIsolation` | boolean | unset | macOS only. Allow the `trustd` lookup Go programs need to verify TLS certificates ([macOS](#macos)) | may set `false` |
@@ -244,6 +245,38 @@ forwarded to the runtime, and modes with `sandbox.enabled: false` skip the
 escape heuristic anyway. Literal paths, `~` expands, globs are ignored.
 Global config only: a project may remove entries, never add one. `/sandbox`
 lists the roots.
+
+## Unix sockets
+
+The sandbox refuses every Unix socket connection on macOS, the ssh-agent's
+included, so git over SSH fails even when the keys live in the agent and
+`~/.ssh` stays masked. `sandbox.allowUnixSockets` lists sockets a
+sandboxed command may connect to (forwarded as the runtime's
+`network.allowUnixSockets`, a Seatbelt `subpath` rule):
+
+```jsonc
+"sandbox": {
+  "allowUnixSockets": ["$SSH_AUTH_SOCK"],
+  "allowRead": ["~/.ssh/config", "~/.ssh/known_hosts"]
+}
+```
+
+The entry `$SSH_AUTH_SOCK` is the agent socket pi was started with (the
+launchd path changes with every login, so a literal path goes stale);
+`~` expands, and every entry is resolved to its real path (`/var/run` is
+`/private/var/run`). An entry that is relative, unset or missing is
+dropped. With the agent open and the host on the allowlist, git over SSH
+authenticates through the agent and reaches the host through the proxy;
+the `allowRead` carve-outs above let ssh read its host aliases and known
+hosts while the keys stay masked. Plain `ssh host cmd` still cannot
+connect, since only git's ssh is routed through the proxy.
+
+The trade-off: any sandboxed command can then use every key loaded in
+the agent, towards any host on the allowlist. Load only the keys you want
+reachable from the sandbox, or use HTTPS with a scoped token
+([network.md, Git authentication](network.md#git-authentication)).
+Linux and Windows ignore the key. Global config only: a project may
+remove entries, never add one.
 
 ## Linux
 

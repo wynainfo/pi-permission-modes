@@ -211,7 +211,14 @@ export function sandboxAwarenessPrompt(mode: ModeDef, opts: AwarenessOptions): s
   // On Windows nothing of the profile is readable unless granted, so the
   // keys are out of reach without any deny; elsewhere a deny must cover them.
   const sshUnreadable = win32 ? !grantsSsh(sb.allowRead) || masksSshKeys(sb.denyRead ?? [], sb.allowRead) : masksSshKeys(sb.denyRead ?? [], sb.allowRead);
-  if (sshUnreadable) {
+  // macOS only: with the agent socket open, keys never need to be read.
+  const sshAgent = platform === "darwin" && (sb.allowUnixSockets ?? []).includes("$SSH_AUTH_SOCK");
+  if (sshUnreadable && sshAgent) {
+    lines.push(
+      "- SSH key files are unreadable, but the ssh-agent socket is open (sandbox.allowUnixSockets): git over SSH to an allowlisted host authenticates through the agent and the sandbox proxy. " +
+        "Plain `ssh host cmd` connects directly and is blocked; if a push or fetch still fails authentication, stop and tell the user.",
+    );
+  } else if (sshUnreadable) {
     lines.push(
       "- SSH keys are unreadable, so do not use ssh or git over SSH (`git@` remotes) from bash: authentication cannot succeed, whatever the options. " +
         "Git over HTTPS works when a credential is configured; for a `git@` remote, `git -c url.\"https://github.com/\".insteadOf=git@github.com: fetch` uses HTTPS without changing the remote. " +

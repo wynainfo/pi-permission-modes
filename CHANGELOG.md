@@ -35,6 +35,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (`model`, `strictness`, `onRefuse`, `guidance`, `restrict`) works on any
   mode; a project config may only tighten it. `docs/modes.md`, "Auto mode".
 - Mode colors `warning` and `success` for `color`.
+- `sandbox.allowUnixSockets` (macOS): Unix sockets sandboxed bash may
+  connect to, forwarded as the runtime's `network.allowUnixSockets`. The
+  entry `$SSH_AUTH_SOCK` opens the ssh-agent, so git over SSH works with
+  keys held by the agent while `~/.ssh` stays masked. Global config only;
+  a project may remove entries. `docs/sandbox.md`, "Unix sockets".
 
 ### Changed
 - The stock `cycleOrder` is `default, plan, build, auto, yolo`. A global

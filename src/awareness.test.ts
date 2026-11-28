@@ -302,6 +302,18 @@ test("masksSshKeys: the most specific entry decides (an allow of ~ above a deny 
   assert.doesNotMatch(open, /SSH keys are unreadable/);
 });
 
+test("allowUnixSockets with $SSH_AUTH_SOCK on macOS: the agent line replaces 'SSH keys are unreadable'; elsewhere unchanged", () => {
+  const agent = mode({}, { allowUnixSockets: ["$SSH_AUTH_SOCK"] });
+  const mac = sandboxAwarenessPrompt(agent, { active: true, platform: "darwin" })!;
+  assert.match(mac, /ssh-agent socket is open/);
+  assert.doesNotMatch(mac, /SSH keys are unreadable/);
+  const linux = sandboxAwarenessPrompt(agent, { active: true, platform: "linux" })!;
+  assert.match(linux, /SSH keys are unreadable/);
+  assert.doesNotMatch(linux, /ssh-agent socket is open/);
+  const other = sandboxAwarenessPrompt(mode({}, { allowUnixSockets: ["/tmp/x.sock"] }), { active: true, platform: "darwin" })!;
+  assert.match(other, /SSH keys are unreadable/);
+});
+
 test("classifier: the prompt flow bullet says the mode judges the asks itself and that a refusal is final", () => {
   const mode = { label: "Auto", color: "warning", sandbox: { enabled: true, writable: true, allowWrite: ["."], network: { allowedDomains: ["a"] } }, permission: {}, classifier: { strictness: 0.5 } } as never;
   const text = sandboxAwarenessPrompt(mode, { active: true }) ?? "";

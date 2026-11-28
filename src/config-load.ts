@@ -20,8 +20,9 @@
  * domain-safety check ported from the former config.ts.
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { NetworkConfigSchema } from "@anthropic-ai/sandbox-runtime";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docRef } from "./docs.ts";
@@ -117,6 +118,7 @@ function sanitizeSandbox(raw: unknown, where: string, onError: OnError): Partial
       case "denyRead":
       case "allowRead":
       case "insideRoots":
+      case "allowUnixSockets":
         if (isStringArray(v)) out[k] = v;
         else drop(k);
         break;
@@ -240,7 +242,7 @@ export const FALLBACK_CONFIG: PermissionModeConfig = {
  */
 export interface SandboxConfig {
   enabled?: boolean;
-  network: { allowedDomains?: string[]; deniedDomains: string[]; allowLocalBinding?: boolean };
+  network: { allowedDomains?: string[]; deniedDomains: string[]; allowLocalBinding?: boolean; allowUnixSockets?: string[] };
   filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite: string[] };
   /** macOS: allow the trustd lookup Go programs need for TLS verification. */
   enableWeakerNetworkIsolation?: boolean;
@@ -248,8 +250,31 @@ export interface SandboxConfig {
   allowNestedUserNamespaces?: boolean;
 }
 
+/**
+ * A mode's `allowUnixSockets` as absolute, symlink-resolved paths (Seatbelt
+ * matches the real path: /var/run is /private/var/run). `$SSH_AUTH_SOCK`
+ * expands from pi's environment; an unset, relative or missing entry is
+ * dropped.
+ */
+export function unixSocketPaths(raw: readonly string[] | undefined, env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  for (const r of raw ?? []) {
+    let p = r === "$SSH_AUTH_SOCK" ? (env.SSH_AUTH_SOCK ?? "") : r;
+    if (p === "~" || p.startsWith("~/")) p = path.join(os.homedir(), p.slice(1));
+    if (!path.isAbsolute(p)) continue;
+    try {
+      p = realpathSync(p);
+    } catch {
+      continue;
+    }
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 /** Project a mode's sandbox profile into the runtime's config shape. */
 export function profileToConfig(p: SandboxProfile): SandboxConfig {
+  const unixSockets = unixSocketPaths(p.allowUnixSockets);
   // The platform switches are emitted only when true: the runtime defaults
   // them to false, so stock output stays byte-identical and the profile key
   // stable.
@@ -260,6 +285,7 @@ export function profileToConfig(p: SandboxProfile): SandboxConfig {
       deniedDomains: p.network?.deniedDomains ?? [],
       // Default true; the runtime reads the key on macOS only.
       ...(p.allowLocalBinding !== false ? { allowLocalBinding: true } : {}),
+      ...(unixSockets.length > 0 ? { allowUnixSockets: unixSockets } : {}),
     },
     ...(p.macos?.enableWeakerNetworkIsolation === true ? { enableWeakerNetworkIsolation: true } : {}),
     ...(p.linux?.allowNestedUserNamespaces === true ? { allowNestedUserNamespaces: true } : {}),
@@ -690,6 +716,8 @@ function tightenSandbox(base: SandboxProfile, rawOver: unknown, where: string, o
   if (over.allowWrite !== undefined) result.allowWrite = intersect(base.allowWrite, over.allowWrite);
   // A root here removes a prompt, so a project may only take roots away.
   if (over.insideRoots !== undefined) result.insideRoots = intersect(base.insideRoots, over.insideRoots);
+  // A socket here opens a channel out of the sandbox: same rule.
+  if (over.allowUnixSockets !== undefined) result.allowUnixSockets = intersect(base.allowUnixSockets, over.allowUnixSockets);
   if (over.denyRead !== undefined) result.denyRead = union(base.denyRead, over.denyRead);
   if (over.allowRead !== undefined) result.allowRead = intersect(base.allowRead, over.allowRead); // may only close carve-outs
   if (over.denyWrite !== undefined) result.denyWrite = union(base.denyWrite, over.denyWrite);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -17,6 +17,7 @@ import {
   stockDefaultsFile,
   effectiveClassifier,
   tightenClassifier,
+  unixSocketPaths,
 } from "./config-load.ts";
 import { decide, decideDetailed } from "./resolve.ts";
 
@@ -391,6 +392,39 @@ test("sandbox.insideRoots: global list kept, wrong type dropped, project may onl
   assert.ok(s.errors.some((e) => /insideRoots.*wrong type/.test(e)));
   assert.ok(!("insideRoots" in profileToConfig(c.modes.build.sandbox)));
   s.cleanup();
+});
+
+test("sandbox.allowUnixSockets: global list kept, wrong type dropped, project may only remove entries", () => {
+  const s = sandbox({
+    global: { modes: { build: { sandbox: { allowUnixSockets: ["$SSH_AUTH_SOCK", "/tmp/a.sock"] } }, plan: { sandbox: { allowUnixSockets: "/tmp/a.sock" } } } },
+    project: { modes: { build: { sandbox: { allowUnixSockets: ["/tmp/a.sock", "/tmp/other.sock"] } }, default: { sandbox: { allowUnixSockets: ["/tmp/other.sock"] } } } },
+  });
+  const c = loadModeConfig(s.cwd, s.agentDir, (m) => s.errors.push(m));
+  assert.deepEqual(c.modes.build.sandbox.allowUnixSockets, ["/tmp/a.sock"]);
+  assert.deepEqual(c.modes.default.sandbox.allowUnixSockets, []);
+  assert.equal(c.modes.plan.sandbox.allowUnixSockets, undefined);
+  assert.ok(s.errors.some((e) => /allowUnixSockets.*wrong type/.test(e)));
+  assert.ok(!s.errors.some((e) => /unknown sandbox field "allowUnixSockets"/.test(e)));
+  s.cleanup();
+});
+
+test("unixSocketPaths/profileToConfig: $SSH_AUTH_SOCK and ~ expand, paths resolve, unset/relative/missing dropped, absent when empty", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pm-sock-"));
+  const real = realpathSync(dir);
+  const sock = path.join(dir, "agent.sock");
+  writeFileSync(sock, ""); // a plain file stands in: only existence and the real path matter
+  try {
+    const env = { SSH_AUTH_SOCK: sock };
+    assert.deepEqual(unixSocketPaths(["$SSH_AUTH_SOCK", sock, "rel.sock", path.join(dir, "missing.sock")], env), [path.join(real, "agent.sock")]);
+    assert.deepEqual(unixSocketPaths(["$SSH_AUTH_SOCK"], {}), []);
+    assert.deepEqual(unixSocketPaths(["~"], {}), [realpathSync(os.homedir())]);
+    assert.deepEqual(unixSocketPaths(undefined), []);
+    assert.deepEqual(profileToConfig({ enabled: true, writable: true, allowUnixSockets: [sock] }).network.allowUnixSockets, [path.join(real, "agent.sock")]);
+    assert.ok(!("allowUnixSockets" in profileToConfig({ enabled: true, writable: true, allowUnixSockets: ["rel.sock"] }).network));
+    assert.ok(!("allowUnixSockets" in profileToConfig({ enabled: true, writable: true }).network));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("sandbox.linux: global opt-in projects to the runtime under its name; projects can only turn it off", () => {

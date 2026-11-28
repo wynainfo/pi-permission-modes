@@ -105,6 +105,11 @@ leaves two ways to work with a private repository, and the choice is yours:
   (or open the pull request yourself) when you are satisfied. Nothing is
   configured, no token exists, and every push stays a human action.
 
+On macOS, a key held by ssh-agent works too: open the agent's socket with
+`sandbox.allowUnixSockets: ["$SSH_AUTH_SOCK"]`
+([sandbox.md, Unix sockets](sandbox.md#unix-sockets)); the trade-off is
+described there.
+
 For option A:
 
 1. Create the token on GitHub: Settings, Developer settings, Personal access
