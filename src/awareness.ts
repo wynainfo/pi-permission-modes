@@ -211,7 +211,14 @@ export function sandboxAwarenessPrompt(mode: ModeDef, opts: AwarenessOptions): s
   // On Windows nothing of the profile is readable unless granted, so the
   // keys are out of reach without any deny; elsewhere a deny must cover them.
   const sshUnreadable = win32 ? !grantsSsh(sb.allowRead) || masksSshKeys(sb.denyRead ?? [], sb.allowRead) : masksSshKeys(sb.denyRead ?? [], sb.allowRead);
-  if (sshUnreadable) {
+  // macOS only: with the agent socket open, keys never need to be read.
+  const sshAgent = platform === "darwin" && (sb.allowUnixSockets ?? []).includes("$SSH_AUTH_SOCK");
+  if (sshUnreadable && sshAgent) {
+    lines.push(
+      "- SSH key files are unreadable, but the ssh-agent socket is open (sandbox.allowUnixSockets): git over SSH to an allowlisted host authenticates through the agent and the sandbox proxy. " +
+        "Plain `ssh host cmd` connects directly and is blocked; if a push or fetch still fails authentication, stop and tell the user.",
+    );
+  } else if (sshUnreadable) {
     lines.push(
       "- SSH keys are unreadable, so do not use ssh or git over SSH (`git@` remotes) from bash: authentication cannot succeed, whatever the options. " +
         "Git over HTTPS works when a credential is configured; for a `git@` remote, `git -c url.\"https://github.com/\".insteadOf=git@github.com: fetch` uses HTTPS without changing the remote. " +
@@ -267,7 +274,9 @@ export function sandboxAwarenessPrompt(mode: ModeDef, opts: AwarenessOptions): s
     opts.shells === false
       ? "- Background processes do not outlive the command: each bash call runs in its own sandbox that is torn down when the command exits, so `&`, `nohup`, and `setsid` cannot start anything long-running (run_in_background is not available in this session). Run long tasks in the foreground with an adequate timeout, or ask the user."
       : `- Background processes do not outlive the command: each bash call runs in its own sandbox that is torn down when the command exits, so \`&\`, \`nohup\`, and \`setsid\` cannot start anything long-running. For anything that must keep running (a dev server, a watcher, a long build, a monitor) call bash with run_in_background: true: it runs as a background shell under the same sandbox and the same prompts; read it with bash_output, stop it with kill_shell (you choose the signal), and you are told when it ends. Background shells end with the session (see ${docRef("shells")}).`,
-    "- Commands beyond these boundaries (out-of-project paths, sudo/doas) are fine to issue: the user is asked for permission automatically, and approved commands run outside the sandbox.",
+    mode.classifier
+      ? `- Commands beyond these boundaries (out-of-project paths, sudo/doas), file tools on paths outside the project and hosts outside the allowlist are fine to issue: this mode judges each against the user's task automatically (Auto verdict) and approved commands run outside the sandbox. A refused verdict is final for this session: do not try the same outcome another way; proceed with a safer alternative or ask the user, whose approval in chat lifts it (see ${docRef("autoMode")}).`
+      : "- Commands beyond these boundaries (out-of-project paths, sudo/doas) are fine to issue: the user is asked for permission automatically, and approved commands run outside the sandbox.",
     mode.bypassProtectedPaths
       ? "- File tools (read/edit/write/…) are policy-gated rather than OS-sandboxed."
       : `- File tools (read/edit/write/…) are policy-gated rather than OS-sandboxed; writes to protected paths (.git/, .env*, dotfiles) are blocked (see ${docRef("protectedPaths")}).`,

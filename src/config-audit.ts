@@ -153,9 +153,23 @@ export function defaultsChangedSince(
   if (old === undefined) return [];
   const a = configLeaves(old);
   const b = configLeaves(current.defaults);
+  // A mode that one side lacks altogether is one entry, not every leaf of it.
+  const modesOf = (v: unknown): Set<string> => new Set(Object.keys(((v as { modes?: Record<string, unknown> } | undefined)?.modes ?? {}) as object));
+  const oldModes = modesOf(old);
+  const newModes = modesOf(current.defaults);
   const changed: string[] = [];
+  const whole = new Set<string>();
   for (const p of new Set([...a.keys(), ...b.keys()])) {
-    if (!sameValue(a.get(p), b.get(p))) changed.push(p);
+    if (sameValue(a.get(p), b.get(p))) continue;
+    const m = /^modes\.([^.]+)\./.exec(p)?.[1];
+    if (m !== undefined && oldModes.has(m) !== newModes.has(m)) {
+      if (!whole.has(m)) {
+        whole.add(m);
+        changed.push(`modes.${m} (${newModes.has(m) ? "new" : "removed"} mode)`);
+      }
+      continue;
+    }
+    changed.push(p);
   }
   return changed;
 }
@@ -192,6 +206,8 @@ export function loadDefaultsHistory(): DefaultsVersion[] {
 export interface AuditState {
   /** The extension version that last ran with this agent dir. */
   lastVersion?: string;
+  /** Per classifier model (`provider/id`): the `thinkingFormat` whose off switch the server honored (Auto's probe). */
+  thinkingFormats?: Record<string, string>;
 }
 
 export function auditStateFile(agentDir: string): string {
@@ -201,7 +217,14 @@ export function auditStateFile(agentDir: string): string {
 export function readAuditState(agentDir: string): AuditState {
   try {
     const raw = JSON.parse(readFileSync(auditStateFile(agentDir), "utf-8")) as unknown;
-    return isObject(raw) && typeof raw.lastVersion === "string" ? { lastVersion: raw.lastVersion } : {};
+    if (!isObject(raw)) return {};
+    const state: AuditState = {};
+    if (typeof raw.lastVersion === "string") state.lastVersion = raw.lastVersion;
+    if (isObject(raw.thinkingFormats)) {
+      const formats = Object.entries(raw.thinkingFormats).filter((e): e is [string, string] => typeof e[1] === "string");
+      if (formats.length > 0) state.thinkingFormats = Object.fromEntries(formats);
+    }
+    return state;
   } catch {
     return {};
   }

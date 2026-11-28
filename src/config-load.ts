@@ -20,14 +20,20 @@
  * domain-safety check ported from the former config.ts.
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { NetworkConfigSchema } from "@anthropic-ai/sandbox-runtime";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docRef } from "./docs.ts";
 import type { PlanApprovalConfig } from "./plan-approval.ts";
 import {
+  CLASSIFIER_DEFAULTS,
+  type ClassifierConfig,
   MAX_RULE_REASON,
+  MODE_COLORS as COLORS,
+  ON_REFUSE,
+  type OnRefuse,
   type Action,
   LINUX_KEYS,
   type LinuxOptions,
@@ -83,7 +89,7 @@ export function hasMode(modes: Record<string, unknown>, name: unknown): name is 
 }
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
-const MODE_COLORS = new Set(["muted", "mdLink", "accent", "error"]);
+const MODE_COLORS = new Set<string>(COLORS);
 
 /**
  * Keep only well-typed sandbox fields from a raw override, warning about the
@@ -112,6 +118,7 @@ function sanitizeSandbox(raw: unknown, where: string, onError: OnError): Partial
       case "denyRead":
       case "allowRead":
       case "insideRoots":
+      case "allowUnixSockets":
         if (isStringArray(v)) out[k] = v;
         else drop(k);
         break;
@@ -235,7 +242,7 @@ export const FALLBACK_CONFIG: PermissionModeConfig = {
  */
 export interface SandboxConfig {
   enabled?: boolean;
-  network: { allowedDomains?: string[]; deniedDomains: string[]; allowLocalBinding?: boolean };
+  network: { allowedDomains?: string[]; deniedDomains: string[]; allowLocalBinding?: boolean; allowUnixSockets?: string[] };
   filesystem: { denyRead: string[]; allowRead?: string[]; allowWrite: string[]; denyWrite: string[] };
   /** macOS: allow the trustd lookup Go programs need for TLS verification. */
   enableWeakerNetworkIsolation?: boolean;
@@ -243,8 +250,31 @@ export interface SandboxConfig {
   allowNestedUserNamespaces?: boolean;
 }
 
+/**
+ * A mode's `allowUnixSockets` as absolute, symlink-resolved paths (Seatbelt
+ * matches the real path: /var/run is /private/var/run). `$SSH_AUTH_SOCK`
+ * expands from pi's environment; an unset, relative or missing entry is
+ * dropped.
+ */
+export function unixSocketPaths(raw: readonly string[] | undefined, env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  for (const r of raw ?? []) {
+    let p = r === "$SSH_AUTH_SOCK" ? (env.SSH_AUTH_SOCK ?? "") : r;
+    if (p === "~" || p.startsWith("~/")) p = path.join(os.homedir(), p.slice(1));
+    if (!path.isAbsolute(p)) continue;
+    try {
+      p = realpathSync(p);
+    } catch {
+      continue;
+    }
+    if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 /** Project a mode's sandbox profile into the runtime's config shape. */
 export function profileToConfig(p: SandboxProfile): SandboxConfig {
+  const unixSockets = unixSocketPaths(p.allowUnixSockets);
   // The platform switches are emitted only when true: the runtime defaults
   // them to false, so stock output stays byte-identical and the profile key
   // stable.
@@ -255,6 +285,7 @@ export function profileToConfig(p: SandboxProfile): SandboxConfig {
       deniedDomains: p.network?.deniedDomains ?? [],
       // Default true; the runtime reads the key on macOS only.
       ...(p.allowLocalBinding !== false ? { allowLocalBinding: true } : {}),
+      ...(unixSockets.length > 0 ? { allowUnixSockets: unixSockets } : {}),
     },
     ...(p.macos?.enableWeakerNetworkIsolation === true ? { enableWeakerNetworkIsolation: true } : {}),
     ...(p.linux?.allowNestedUserNamespaces === true ? { allowNestedUserNamespaces: true } : {}),
@@ -451,6 +482,11 @@ function mergeGlobal(base: PermissionModeConfig, over: Partial<PermissionModeCon
       onError(`permission-mode: ignoring hideTools in ${where}: must be a string array`);
       delete m.hideTools;
     }
+    if (raw.classifier !== undefined) {
+      const c = sanitizeClassifier(raw.classifier, where, onError);
+      if (c === undefined) delete m.classifier;
+      else m.classifier = c;
+    }
     if (hasMode(modes, name)) {
       modes[name] = mergeMode(modes[name], m);
     } else {
@@ -484,6 +520,83 @@ function mergeGlobal(base: PermissionModeConfig, over: Partial<PermissionModeCon
   const plan = sanitizePlan(over.plan, onError) ?? base.plan;
   const shells = sanitizeShells(over.shells, "global config", onError) ?? base.shells;
   return { defaultMode, cycleOrder, modes, ...(plan ? { plan } : {}), ...(shells ? { shells } : {}) };
+}
+
+/** The longest `classifier.guidance` and `classifier.restrict` texts kept (the prompt is on every verdict). */
+export const MAX_CLASSIFIER_TEXT = 2000;
+
+/**
+ * A mode's `classifier` block: `false`, or typed fields only, anything else
+ * dropped with a warning. Used for both layers; the project rules are
+ * applied afterwards by `tightenClassifier`.
+ */
+export function sanitizeClassifier(raw: unknown, where: string, onError: OnError): ClassifierConfig | false | undefined {
+  if (raw === false) return false;
+  if (!isPlainObject(raw)) {
+    onError(`permission-mode: ${where}: classifier must be an object or false; ignoring`);
+    return undefined;
+  }
+  const out: ClassifierConfig = {};
+  const bad = (k: string, what: string) => onError(`permission-mode: ${where}: classifier.${k} ${what}; ignoring`);
+  for (const [k, v] of safeEntries(raw)) {
+    switch (k) {
+      case "model":
+        if (typeof v === "string" && v.trim()) out.model = v.trim();
+        else bad(k, 'must be "current" or "provider/model-id"');
+        break;
+      case "strictness":
+        if (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1) out.strictness = v;
+        else bad(k, "must be a number from 0 to 1");
+        break;
+      case "onRefuse":
+        if (typeof v === "string" && (ON_REFUSE as readonly string[]).includes(v)) out.onRefuse = v as OnRefuse;
+        else bad(k, 'must be "refuse" or "ask"');
+        break;
+      case "guidance":
+      case "restrict":
+        if (typeof v === "string") out[k] = v.length > MAX_CLASSIFIER_TEXT ? v.slice(0, MAX_CLASSIFIER_TEXT) : v;
+        else bad(k, "must be a string");
+        break;
+      default:
+        onError(`permission-mode: ${where}: unknown key classifier.${k}; ignoring`);
+    }
+  }
+  return out;
+}
+
+/** The classifier block with the defaults filled in. */
+export function effectiveClassifier(cfg: ClassifierConfig): Required<Pick<ClassifierConfig, "model" | "strictness" | "onRefuse">> & ClassifierConfig {
+  return { ...CLASSIFIER_DEFAULTS, ...cfg };
+}
+
+/**
+ * A project's `classifier` may only tighten: raise `strictness`, switch
+ * `onRefuse` from refuse to ask (a human in the loop is the stricter setting
+ * for the agent), add a `restrict` text, or set the block to `false` (the
+ * mode then prompts as if it had none). It may not pick the model (that
+ * would route the user's prompts to a provider of the repository's
+ * choosing) or set `guidance`. A project block on a mode without one adds
+ * nothing: there is no classifier to tighten.
+ */
+export function tightenClassifier(base: ClassifierConfig | false | undefined, over: ClassifierConfig | false, where: string, onError: OnError): ClassifierConfig | false | undefined {
+  const loosen = (k: string) => onError(`permission-mode: ${where}: project config cannot set classifier.${k}; ignoring (see ${docRef("projectConfig")})`);
+  if (over === false) return base === undefined ? undefined : false;
+  if (base === undefined || base === false) {
+    if (Object.keys(over).length > 0) onError(`permission-mode: ${where}: the mode has no classifier to tighten; ignoring (see ${docRef("projectConfig")})`);
+    return base;
+  }
+  const eff = effectiveClassifier(base);
+  const out: ClassifierConfig = { ...base };
+  if (over.model !== undefined) loosen("model");
+  if (over.guidance !== undefined) loosen("guidance");
+  if (over.strictness !== undefined) {
+    if (over.strictness >= eff.strictness) out.strictness = over.strictness;
+    else loosen("strictness below the global value");
+  }
+  if (over.onRefuse === "ask") out.onRefuse = "ask";
+  else if (over.onRefuse === "refuse" && eff.onRefuse === "ask") loosen("onRefuse back to refuse");
+  if (over.restrict !== undefined) out.restrict = over.restrict;
+  return out;
 }
 
 /** The top-level `shells` block: typed fields only, anything else dropped with a warning. */
@@ -603,6 +716,8 @@ function tightenSandbox(base: SandboxProfile, rawOver: unknown, where: string, o
   if (over.allowWrite !== undefined) result.allowWrite = intersect(base.allowWrite, over.allowWrite);
   // A root here removes a prompt, so a project may only take roots away.
   if (over.insideRoots !== undefined) result.insideRoots = intersect(base.insideRoots, over.insideRoots);
+  // A socket here opens a channel out of the sandbox: same rule.
+  if (over.allowUnixSockets !== undefined) result.allowUnixSockets = intersect(base.allowUnixSockets, over.allowUnixSockets);
   if (over.denyRead !== undefined) result.denyRead = union(base.denyRead, over.denyRead);
   if (over.allowRead !== undefined) result.allowRead = intersect(base.allowRead, over.allowRead); // may only close carve-outs
   if (over.denyWrite !== undefined) result.denyWrite = union(base.denyWrite, over.denyWrite);
@@ -651,12 +766,21 @@ function applyProject(config: PermissionModeConfig, project: unknown, onError: O
         continue;
       }
       if (raw.sandbox !== undefined) base.sandbox = tightenSandbox(base.sandbox, raw.sandbox, where, onError);
+      if (raw.classifier !== undefined) {
+        const over = sanitizeClassifier(raw.classifier, where, onError);
+        if (over !== undefined) {
+          const tightened = tightenClassifier(base.classifier, over, where, onError);
+          if (tightened === undefined) delete base.classifier;
+          else base.classifier = tightened;
+        }
+      }
       if (raw.permission !== undefined) {
         // Attach as a most-restrictive overlay - provably tighten-only.
         base.projectOverlay = cleanPermission(raw.permission, where, onError, false) as ModeDef["permission"];
       }
       // label/color/systemPrompt/hideTools/bypassProtectedPaths from a project are
       // ignored: they're cosmetic or could loosen, neither of which a project may do.
+      // classifier is tighten-only (tightenClassifier).
     } catch (e) {
       // Defense in depth: a project file must never take the loader down.
       onError(`permission-mode: ignoring ${where}: ${e instanceof Error ? e.message : String(e)}`);
