@@ -116,7 +116,10 @@ a write that landed in the throwaway tmpfs over a read-denied directory, and
 it misses Plan mode's read-only refusals, and after an in-place mode switch
 it still judges writes by the lists of the mode the runtime was started
 with (the paths that changed are reported as before the switch, or not at
-all). Lines for `/dev` and `/proc` are dropped. A refused host that you could still allow is followed by a hint
+all). Lines for `/dev` and `/proc` are dropped, as are `mach-lookup com.apple.GSSCred` lines (libpq's per-connection
+GSSAPI probe, transparently recovered via password-auth fallback) in both the
+real `process(pid) deny(1)` seatbelt shape and the normalized one. Other
+`mach-lookup` lines and all `network-outbound` lines are kept. A refused host that you could still allow is followed by a hint
 naming it ([network.md, Requesting access](network.md#requesting-access)).
 
 ## Placeholders and masked dotfiles
