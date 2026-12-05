@@ -123,8 +123,13 @@ Plan ready: plan/2026-09-24_feature.md
 - Switching into the approve mode by hand (`alt+m`, `/perm build`) while a
   plan is pending asks `Implement plan/... now?`; No leaves you in Build
   with nothing sent.
-- `/plan approve` switches and sends without asking; `/plan status` names
-  the pending plan.
+- `/plan approve` switches and sends without asking; `/plan approve <mode>`
+  does the same into any defined mode (`/plan approve yolo`); `/plan status`
+  names the pending plan.
+- `plan.approvePrompt: false` turns off the Accept/Decline prompt and the
+  confirm on switching into the approve mode, for an extension that shows
+  its own approval menu: the plan is still tracked and persisted, and the
+  extension approves with `/plan approve [mode]`.
 
 The pending plan survives `/reload`, resume, and branch navigation. Headless
 sessions get no prompts and no automatic switch. A `show_plan` in any other

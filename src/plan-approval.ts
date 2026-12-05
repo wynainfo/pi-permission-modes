@@ -59,10 +59,30 @@ export interface PlanApprovalConfig {
   approveMode?: string;
   /** The user message that starts the implementing turn; `{path}` is the plan path. */
   approveMessage?: string;
+  /**
+   * false: no Accept/Decline prompt after show_plan and no confirm on a
+   * manual switch into the approve mode, for when another extension or the
+   * user approves with `/plan approve [mode]`. Default true.
+   */
+  approvePrompt?: boolean;
 }
 
 export const DEFAULT_APPROVE_MODE = "build";
 export const DEFAULT_APPROVE_MESSAGE = "The plan in `{path}` is approved. Implement it now.";
+
+/** A parsed `/plan` command: approve (optionally into `mode`), status, or unusable. */
+export type PlanCommand = { action: "approve"; mode?: string } | { action: "status" } | { action: "usage" };
+
+/**
+ * Parse the `/plan` arguments: "" or "status", "approve", "approve <mode>".
+ * Lowercased like `/perm`; whether `mode` exists is the caller's check.
+ */
+export function parsePlanArgs(args: string): PlanCommand {
+  const words = args.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0 || (words.length === 1 && words[0] === "status")) return { action: "status" };
+  if (words[0] === "approve" && words.length <= 2) return words[1] ? { action: "approve", mode: words[1] } : { action: "approve" };
+  return { action: "usage" };
+}
 
 /** The approval message for `path`: the template with `{path}` filled in, or the default when the template is empty. */
 export function approvalMessage(template: string | undefined, path: string): string {

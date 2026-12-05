@@ -122,6 +122,7 @@ import {
   PLAN_ENTRY,
   type PendingPlan,
   type PlanEntry,
+  parsePlanArgs,
   planHash,
   restorePendingPlan,
   SAFE_PLAN_PATH,
@@ -296,6 +297,7 @@ export default async function (pi: ExtensionAPI) {
   // One-step plan approval (plan-approval.ts): the plan show_plan rendered
   // last is offered for approval when the agent goes idle (A), confirmed on a
   // manual switch into the approve mode (B), and taken by /plan approve (C).
+  // plan.approvePrompt: false turns A and B off and leaves C.
   // Persisted as perm-plan entries; restored on session_start/session_tree.
   let pendingPlan: PendingPlan | undefined;
   let planShownThisRun = false; // a show_plan succeeded during the current agent run
@@ -866,7 +868,7 @@ export default async function (pi: ExtensionAPI) {
     // B: a manual switch into the approve mode while a plan is pending (alt+m,
     // /perm <mode>). Not on session_start/resume (persist=false) and not for
     // the switch approvePlan itself performs.
-    if (persist && pendingPlan && !approvingPlan && ctx.hasUI && name !== previous && name === approveModeName()) {
+    if (persist && pendingPlan && !approvingPlan && approvePromptOn() && ctx.hasUI && name !== previous && name === approveModeName()) {
       const plan = pendingPlan;
       const yes = await ctx.ui.confirm(
         `Implement ${plan.path} now?`,
@@ -877,6 +879,7 @@ export default async function (pi: ExtensionAPI) {
   };
 
   const approveModeName = (): string => config.plan?.approveMode ?? DEFAULT_APPROVE_MODE;
+  const approvePromptOn = (): boolean => config.plan?.approvePrompt !== false;
 
   /** The approve mode's definition, or undefined (with a one-time warning) when the config names a mode that does not exist. */
   const approveModeDef = (ctx: ExtensionContext): ModeDef | undefined => {
@@ -890,20 +893,22 @@ export default async function (pi: ExtensionAPI) {
   };
 
   /**
-   * Approve the pending plan: switch to the approve mode when not already
-   * there, forget the plan (also in the session), and send the approval as a
-   * real user message so a new turn starts under that mode's system prompt.
+   * Approve the pending plan: switch to the approve mode (or `mode`, from
+   * `/plan approve <mode>`) when not already there, forget the plan (also in
+   * the session), and send the approval as a real user message so a new turn
+   * starts under that mode's system prompt.
    */
-  const approvePlan = async (ctx: ExtensionContext): Promise<boolean> => {
+  const approvePlan = async (ctx: ExtensionContext, mode?: string): Promise<boolean> => {
     const plan = pendingPlan;
-    if (!plan || !approveModeDef(ctx)) return false;
+    if (!plan) return false;
+    if (mode === undefined ? !approveModeDef(ctx) : !hasMode(config.modes, mode)) return false;
     // Approval covers what the user saw: a plan file edited after show_plan
     // rendered it (by the model in the same run, say) is not approved blindly.
     if (plan.sha && planHash(root, plan.path) !== plan.sha) {
       ctx.ui.notify(`permission-mode: ${plan.path} changed since it was shown; ask for show_plan again before approving`, "warning");
       return false;
     }
-    const target = approveModeName();
+    const target = mode ?? approveModeName();
     approvingPlan = true;
     try {
       if (modeName !== target) {
@@ -927,7 +932,7 @@ export default async function (pi: ExtensionAPI) {
   /** A: offer the plan shown during the run that just ended. Decline keeps it pending for B and C. */
   const offerPlanApproval = async (ctx: ExtensionContext): Promise<void> => {
     const plan = pendingPlan;
-    if (!plan || plan.declined || planPrompting || !ctx.hasUI) return;
+    if (!plan || plan.declined || planPrompting || !ctx.hasUI || !approvePromptOn()) return;
     const target = approveModeDef(ctx);
     if (!target) return;
     planPrompting = true;
@@ -1104,21 +1109,25 @@ export default async function (pi: ExtensionAPI) {
   });
 
   pi.registerCommand("plan", {
-    description: "Plan approval: /plan approve (switch to the approve mode and implement the pending plan) | /plan status",
+    description: "Plan approval: /plan approve [mode] (switch to the approve mode, or the named one, and implement the pending plan) | /plan status",
     handler: async (args, ctx) => {
-      const arg = args.trim().toLowerCase();
-      if (arg === "approve") {
+      const cmd = parsePlanArgs(args);
+      if (cmd.action === "approve") {
+        const mode = cmd.mode;
+        if (mode !== undefined && !hasMode(config.modes, mode)) {
+          return ctx.ui.notify(`permission-mode: unknown mode "${mode}"; usage: /plan approve [${config.cycleOrder.join("|")}]`, "warning");
+        }
         if (!pendingPlan) return ctx.ui.notify("permission-mode: no plan pending (show_plan has not rendered one in this session)", "warning");
-        await approvePlan(ctx);
+        await approvePlan(ctx, mode);
         return;
       }
-      if (arg === "" || arg === "status") {
+      if (cmd.action === "status") {
         return ctx.ui.notify(
           pendingPlan ? `permission-mode: pending plan: ${pendingPlan.path} (/plan approve to implement it)` : "permission-mode: no plan pending",
           "info",
         );
       }
-      ctx.ui.notify("permission-mode: usage: /plan approve | status", "warning");
+      ctx.ui.notify("permission-mode: usage: /plan approve [mode] | status", "warning");
     },
   });
 
