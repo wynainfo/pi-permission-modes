@@ -176,6 +176,8 @@ export default async function (pi: ExtensionAPI) {
   // session_start reloads the merged config (stock + global full-authority +
   // project tighten-only) from permission-mode.json.
   let config: PermissionModeConfig = loadStockDefaults();
+  /** Every mode name for help text: the cycle first, then modes reachable only by name (`/perm <name>`, `--perm`). */
+  const allModeNames = (): string[] => [...config.cycleOrder, ...Object.keys(config.modes).filter((n) => !config.cycleOrder.includes(n))];
   let modeName = config.defaultMode;
   // True when the current mode was auto-picked as the headless-child safety
   // fallback (no --perm flag, session entry, or forwarded env). The mode's
@@ -705,7 +707,7 @@ export default async function (pi: ExtensionAPI) {
   const localBash = createBashTool(root, { spawnHook: (c) => ({ ...c, env: hostRunEnv(c.env) }) });
 
   pi.registerFlag("perm", {
-    description: `Start in permission mode: ${config.cycleOrder.join(" | ")}`,
+    description: `Start in permission mode: ${allModeNames().join(" | ")}`,
     type: "string",
     default: "",
   });
@@ -1009,7 +1011,7 @@ export default async function (pi: ExtensionAPI) {
     handler: async (ctx) => cycle(ctx),
   });
   pi.registerCommand("perm", {
-    description: `Set or cycle permission mode: /perm [${config.cycleOrder.join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`,
+    description: `Set or cycle permission mode: /perm [${allModeNames().join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`,
     handler: async (args, ctx) => {
       const arg = args.trim().toLowerCase();
       if (arg === "clear-approvals") {
@@ -1078,7 +1080,7 @@ export default async function (pi: ExtensionAPI) {
       }
       if (hasMode(config.modes, arg)) await setMode(arg, ctx);
       else if (arg === "") await cycle(ctx);
-      else ctx.ui.notify(`permission-mode: unknown mode or subcommand "${arg}"; usage: /perm [${config.cycleOrder.join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`, "warning");
+      else ctx.ui.notify(`permission-mode: unknown mode or subcommand "${arg}"; usage: /perm [${allModeNames().join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`, "warning");
     },
   });
   const networkEnforcing = () => sandbox.ready && networkFiltered(currentMode().sandbox);
