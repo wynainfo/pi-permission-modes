@@ -43,6 +43,7 @@ values; the README's table is the summary.
 |---|---|---|
 | `label` | string | Footer label |
 | `color` | `muted`, `mdLink`, `accent`, `error` | Footer label color |
+| `description` | string | One line saying what the mode is for (at most 160 characters). `/perm list` shows it, and the model gets it while the mode is active, as `Permission mode: <label>. <description>`. Global config only: a project file can't set it |
 | `systemPrompt` | string | Appended to the system prompt while the mode is active. The sentinel `"@plan"` resolves to the dated Plan-mode prompt |
 | `injectSandboxInfo` | boolean (default true) | Inject the mode's sandbox boundaries into the system prompt each turn. Unsandboxed modes never inject |
 | `sandbox` | object | The OS sandbox profile ([sandbox.md](sandbox.md)) |

@@ -12,6 +12,7 @@
     "default": {
       "label": "Default",
       "color": "muted",
+      "description": "Asks before edits, risky commands and anything outside the project.",
       "sandbox": {
         "enabled": true,
         "writable": true,
@@ -71,6 +72,7 @@
     "plan": {
       "label": "Plan Mode",
       "color": "mdLink",
+      "description": "Read and research only; writes a plan file for your approval before any change.",
       "systemPrompt": "@plan",
       "sandbox": {
         "enabled": true,
@@ -139,6 +141,7 @@
     "build": {
       "label": "Build",
       "color": "accent",
+      "description": "Edits and runs commands in the project inside the sandbox; asks before leaving it.",
       "sandbox": {
         "enabled": true,
         "writable": true,
@@ -198,6 +201,7 @@
     "auto": {
       "label": "Auto",
       "color": "warning",
+      "description": "Build, but a classifier model answers the asks instead of you.",
       "sandbox": {
         "enabled": true,
         "writable": true,
@@ -262,6 +266,7 @@
     "yolo": {
       "label": "YOLO",
       "color": "error",
+      "description": "No sandbox and no rules: everything runs as you, unchecked.",
       "sandbox": {
         "enabled": false,
         "writable": true

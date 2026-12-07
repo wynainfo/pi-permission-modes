@@ -38,6 +38,7 @@ import {
   type LinuxOptions,
   MACOS_KEYS,
   type MacosOptions,
+  MAX_MODE_DESCRIPTION,
   type ModeDef,
   type PatternValue,
   PLAN_PROMPT_SENTINEL,
@@ -415,6 +416,21 @@ function cleanPermission(raw: unknown, where: string, onError: OnError, allowRea
 // Global (full-authority) merge
 // ---------------------------------------------------------------------------
 
+/** A mode's `description`: one trimmed line of at most MAX_MODE_DESCRIPTION characters, or undefined with a warning. */
+function sanitizeDescription(raw: unknown, where: string, onError: OnError): string | undefined {
+  if (typeof raw !== "string") {
+    onError(`permission-mode: ignoring description in ${where}: must be a string`);
+    return undefined;
+  }
+  const line = raw.replace(/\s+/g, " ").trim();
+  if (!line) return undefined;
+  if (line.length > MAX_MODE_DESCRIPTION) {
+    onError(`permission-mode: description in ${where} is ${line.length} chars; truncating to ${MAX_MODE_DESCRIPTION}`);
+    return line.slice(0, MAX_MODE_DESCRIPTION);
+  }
+  return line;
+}
+
 function mergeMode(base: ModeDef, over: Partial<ModeDef>): ModeDef {
   return {
     ...base,
@@ -460,6 +476,11 @@ function mergeGlobal(base: PermissionModeConfig, over: Partial<PermissionModeCon
       const c = sanitizeClassifier(raw.classifier, where, onError);
       if (c === undefined) delete m.classifier;
       else m.classifier = c;
+    }
+    if (raw.description !== undefined) {
+      const d = sanitizeDescription(raw.description, where, onError);
+      if (d === undefined) delete m.description;
+      else m.description = d;
     }
     if (hasMode(modes, name)) {
       modes[name] = mergeMode(modes[name], m);
@@ -749,6 +770,9 @@ function applyProject(config: PermissionModeConfig, project: unknown, onError: O
       if (raw.permission !== undefined) {
         // Attach as a most-restrictive overlay - provably tighten-only.
         base.projectOverlay = cleanPermission(raw.permission, where, onError, false) as ModeDef["permission"];
+      }
+      if ((raw as { description?: unknown }).description !== undefined) {
+        onError(`permission-mode: ${where}: project config cannot set description; ignoring (see ${docRef("projectConfig")})`);
       }
       // label/color/systemPrompt/hideTools/bypassProtectedPaths from a project are
       // ignored: they're cosmetic or could loosen, neither of which a project may do.

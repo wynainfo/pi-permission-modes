@@ -176,6 +176,8 @@ export default async function (pi: ExtensionAPI) {
   // session_start reloads the merged config (stock + global full-authority +
   // project tighten-only) from permission-mode.json.
   let config: PermissionModeConfig = loadStockDefaults();
+  /** Every mode name: the cycle first, then modes reachable only by name (`/perm <name>`, `--perm`). */
+  const allModeNames = (): string[] => [...config.cycleOrder, ...Object.keys(config.modes).filter((n) => !config.cycleOrder.includes(n))];
   let modeName = config.defaultMode;
   // True when the current mode was auto-picked as the headless-child safety
   // fallback (no --perm flag, session entry, or forwarded env). The mode's
@@ -1009,7 +1011,7 @@ export default async function (pi: ExtensionAPI) {
     handler: async (ctx) => cycle(ctx),
   });
   pi.registerCommand("perm", {
-    description: `Set or cycle permission mode: /perm [${config.cycleOrder.join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`,
+    description: `Set or cycle permission mode: /perm [${config.cycleOrder.join("|")}|list|init|clear-approvals|blocks|unblock <path>|verdicts]`,
     handler: async (args, ctx) => {
       const arg = args.trim().toLowerCase();
       if (arg === "clear-approvals") {
@@ -1032,6 +1034,16 @@ export default async function (pi: ExtensionAPI) {
           [`Auto verdicts (${verdicts.length} this session${verdicts.length > 40 ? ", last 40 shown" : ""}; ${scratchDir ? `log: ${path.join(scratchDir, "verdicts.log")}` : "no log"}${breakerAsk ? "; the circuit breaker tripped, the mode asks" : ""}):`, ...rows].join("\n"),
           "info",
         );
+      }
+      if (arg === "list") {
+        const current = modeName;
+        const rows = allModeNames().map((n) => {
+          const m = config.modes[n];
+          const mark = n === current ? "▶" : " ";
+          const cyc = config.cycleOrder.includes(n) ? "" : " (off-cycle: /perm " + n + ")";
+          return `${mark} ${m.label.padEnd(10)} ${m.description ?? ""}${cyc}`;
+        });
+        return ctx.ui.notify([`Permission modes (alt+m cycles ${config.cycleOrder.join(" → ")}):`, ...rows].join("\n"), "info");
       }
       if (arg === "blocks") {
         const list = blocked.list();
@@ -1078,7 +1090,7 @@ export default async function (pi: ExtensionAPI) {
       }
       if (hasMode(config.modes, arg)) await setMode(arg, ctx);
       else if (arg === "") await cycle(ctx);
-      else ctx.ui.notify(`permission-mode: unknown mode or subcommand "${arg}"; usage: /perm [${config.cycleOrder.join("|")}|init|clear-approvals|blocks|unblock <path>|verdicts]`, "warning");
+      else ctx.ui.notify(`permission-mode: unknown mode or subcommand "${arg}"; usage: /perm [${config.cycleOrder.join("|")}|list|init|clear-approvals|blocks|unblock <path>|verdicts]`, "warning");
     },
   });
   const networkEnforcing = () => sandbox.ready && networkFiltered(currentMode().sandbox);
@@ -1842,8 +1854,13 @@ export default async function (pi: ExtensionAPI) {
     // Where the reference lives, in every mode: config questions arise in YOLO too.
     if (!fallbackMode) parts.docs = docsPromptBlock(docsDir());
     const sp = m.systemPrompt;
-    if (sp && !fallbackMode) {
-      parts.steering = sp === PLAN_PROMPT_SENTINEL ? planModeSystemPrompt(new Date().toISOString().slice(0, 10)) : sp;
+    if (!fallbackMode) {
+      // The mode's own description first (global config only), then its steering text.
+      const steering = [
+        m.description ? `Permission mode: ${m.label}. ${m.description}` : "",
+        sp ? (sp === PLAN_PROMPT_SENTINEL ? planModeSystemPrompt(new Date().toISOString().slice(0, 10)) : sp) : "",
+      ].filter(Boolean).join("\n\n");
+      if (steering) parts.steering = steering;
     }
     return writePromptSections(event, parts);
   });
