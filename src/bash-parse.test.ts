@@ -427,3 +427,32 @@ test("analyzeBash (win32): a PowerShell-style command through the real grammar (
   const inProject = await analyzeBash("git -C .\\src status", WIN_ROOT, [], WIN);
   assert.equal(inProject.outsideReason, undefined);
 });
+
+test("analyzeBash: a literal `cd <dir> &&` moves the paths after it; anything it can't follow falls back to the root (skips if WASM absent)", async () => {
+  const root = "/home/u/games";
+  const probe = await analyzeBash("true", root);
+  if (probe.usedFallback) return; // WASM not available in this environment
+  const passes = [
+    "cd lore-isles && tail -20 ../plan/x.md",
+    "cd lore-isles 2>/dev/null && cat ../plan/x.md",
+    "cd /home/u/games/lore-isles && bash scripts/check.sh && tail ../plan/x.md",
+    "(cd lore-isles && cat ../plan/x.md)",
+    "cd -P lore-isles && cat ../plan/x.md",
+  ];
+  const flags = [
+    "cd lore-isles && cd .. && cat ../x", // back up, then out
+    "cd lore-isles; tail ../plan/x.md", // `;`: the cd may have failed
+    "cd lore-isles || tail ../plan/x.md", // `||`: runs only when the cd failed
+    "cd lore-isles && tail ../plan/x.md || cat ../x", // after `||` the directory is unknown
+    "cd $D && cat ../x", // a variable target
+    "(cd lore-isles && true) && cat ../x", // a subshell's cd stays inside it
+    "cd lore-isles && cat ../../secret",
+    "if true; then cd lore-isles; fi; cat ../x",
+    "pushd lore-isles && cat ../x", // a directory stack is not followed
+  ];
+  for (const c of passes) assert.equal((await analyzeBash(c, root)).outsideReason, undefined, c);
+  for (const c of flags) assert.match((await analyzeBash(c, root)).outsideReason ?? "", /path outside project/, c);
+  // The recorded directory travels with the command, relative to the root.
+  const a = await analyzeBash("cd a && cd b && ls", root);
+  assert.equal(a.commands.find((c) => c.name === "ls")?.cwd, "a/b");
+});
