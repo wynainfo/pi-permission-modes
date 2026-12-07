@@ -7,6 +7,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Mode `description`.** One line (at most 160 characters) saying what a
+  mode is for. `/perm list` shows every mode with its description, marks
+  the current one and names the off-cycle ones; the model gets it while the
+  mode is active, as `Permission mode: <label>. <description>` at the top of
+  the steering section. Global config only: a project file can't set it.
+  The stock modes ship one each; the defaults audit ignores descriptions.
 - **Auto mode.** A fifth stock mode between Build and YOLO: Build, but what
   Build would ask you about (a bash escape, a file tool outside the project,
   a host outside the allowlist, a web search, a first-use tool or skill) is

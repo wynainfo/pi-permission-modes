@@ -279,6 +279,11 @@
           "type": "string",
           "description": "Footer label."
         },
+        "description": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "One line saying what the mode is for. Shown by /perm list and given to the model while the mode is active. Global config only."
+        },
         "color": {
           "enum": [
             "muted",

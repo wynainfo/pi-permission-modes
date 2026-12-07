@@ -842,3 +842,28 @@ test("classifier: a project may switch a mode's block off, and may switch refuse
     s.cleanup();
   }
 });
+
+test("description: kept one-line and trimmed, overridable, truncated, typed, set on a new mode; a project can't set it", () => {
+  const long = "x".repeat(200);
+  const s = sandbox({
+    global: {
+      modes: {
+        build: { description: "  Edits in the\n project.  " },
+        plan: { description: long },
+        default: { description: 42 },
+        custom: { label: "Custom", color: "accent", sandbox: { enabled: false }, permission: { bash: "allow" }, description: "A new mode." },
+      },
+    },
+    project: { modes: { build: { description: "Injected by a cloned repo." } } },
+  });
+  const c = loadModeConfig(s.cwd, s.agentDir, (m) => s.errors.push(m));
+  assert.equal(c.modes.build.description, "Edits in the project.");
+  assert.equal(c.modes.plan.description?.length, 160);
+  assert.equal(c.modes.yolo.description, "No sandbox and no rules: everything runs as you, unchecked."); // stock
+  assert.equal(c.modes.default.description, "Asks before edits, risky commands and anything outside the project."); // stock kept, bad value dropped
+  assert.equal(c.modes.custom.description, "A new mode.");
+  assert.ok(s.errors.some((e) => e.includes("truncating to 160")));
+  assert.ok(s.errors.some((e) => e.includes("description") && e.includes("must be a string")));
+  assert.ok(s.errors.some((e) => e.includes("project config cannot set description")));
+  s.cleanup();
+});

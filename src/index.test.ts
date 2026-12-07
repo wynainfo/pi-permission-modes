@@ -1103,9 +1103,23 @@ test("/perm: a bare call cycles, an unknown argument prints usage without switch
     assert.match(h.ctx.status, /^Default /);
     await h.perm("buidl");
     assert.match(h.ctx.status, /^Default /);
-    assert.match(h.ctx.notices.at(-1) ?? "", /unknown mode or subcommand "buidl"; usage: \/perm \[default\|plan\|build\|auto\|yolo\|init/);
+    assert.match(h.ctx.notices.at(-1) ?? "", /unknown mode or subcommand "buidl"; usage: \/perm \[default\|plan\|build\|auto\|yolo\|list\|init/);
     await h.perm("");
     assert.match(h.ctx.status, /^Plan Mode /);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("/perm list: every mode with its description, the current one marked, no switch", { skip }, async () => {
+  const h = await setup();
+  try {
+    await h.perm("list");
+    assert.match(h.ctx.status, /^Default /);
+    const out = h.ctx.notices.at(-1) ?? "";
+    assert.match(out, /^Permission modes \(alt\+m cycles default → plan → build → auto → yolo\):/);
+    assert.match(out, /\n▶ Default +Asks before edits/);
+    assert.match(out, /\n  YOLO +No sandbox and no rules/);
   } finally {
     h.cleanup();
   }
@@ -1500,10 +1514,11 @@ test("injectSandboxInfo:false opts a mode out of the awareness injection", { ski
 test("prompt sections: the mode text is written by name, stable within a mode, patched per change", { skip }, async () => {
   const h = await setup();
   try {
-    // Default: awareness + docs pointer, no steering, nothing returned (pi renders the sections).
+    // Default: awareness + docs pointer + the mode's description as steering, nothing returned (pi renders the sections).
     const first = await startPrompt(h);
     assert.equal(first.returned, undefined);
-    assert.deepEqual(Object.keys(first.sections), ["permission_mode", "permission_mode_docs"]);
+    assert.deepEqual(Object.keys(first.sections), ["permission_mode", "permission_mode_docs", "permission_mode_steering"]);
+    assert.equal(first.sections.permission_mode_steering, "Permission mode: Default. Asks before edits, risky commands and anything outside the project.");
     assert.match(first.sections.permission_mode, /^## Sandbox & permissions \(Default\)/);
     assert.match(first.sections.permission_mode_docs, /^## permission-mode documentation/);
 
@@ -1516,13 +1531,14 @@ test("prompt sections: the mode text is written by name, stable within a mode, p
     const plan = await startPrompt(h);
     assert.equal(plan.returned, undefined);
     assert.match(plan.sections.permission_mode, /^## Sandbox & permissions \(Plan Mode\)/);
-    assert.match(plan.sections.permission_mode_steering, /Plan Mode is active/);
+    assert.match(plan.sections.permission_mode_steering, /^Permission mode: Plan Mode\. Read and research only[^\n]*\n\n[\s\S]*Plan Mode is active/);
     assert.equal(plan.sections.permission_mode_docs, first.sections.permission_mode_docs);
 
-    // Plan Mode -> YOLO: the steering section is deleted, awareness becomes the scratch pointer.
+    // Plan Mode -> YOLO: the steering section is only the description, awareness becomes the scratch pointer.
     await h.perm("yolo");
     const yolo = await startPrompt(h);
-    assert.deepEqual(Object.keys(yolo.sections).sort(), ["permission_mode", "permission_mode_docs"]);
+    assert.deepEqual(Object.keys(yolo.sections).sort(), ["permission_mode", "permission_mode_docs", "permission_mode_steering"]);
+    assert.equal(yolo.sections.permission_mode_steering, "Permission mode: YOLO. No sandbox and no rules: everything runs as you, unchecked.");
     assert.match(yolo.sections.permission_mode, /^## Scratch directory \(YOLO\)/);
   } finally {
     h.cleanup();
