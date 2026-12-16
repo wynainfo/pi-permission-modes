@@ -440,6 +440,28 @@ test("controller (win32): with the profile read grant, reads inside the profile 
   assert.deepEqual(c2.windowsStatus()?.profileDenies, []);
 });
 
+test("controller (win32): with the profile read grant, a write root inside Temp (the session scratch dir) is granted; Temp itself and a folder above it are refused (#38)", async () => {
+  const notes: string[] = [];
+  const scratch = "C:\\Users\\me\\AppData\\Local\\Temp\\pi\\01a28023-b3d1-7783-b42a-79e0551b52ef";
+  const inside = fakeWindowsRuntime({ argv: passingProbe, profile: grantedProfile });
+  const c = new SandboxController();
+  await baseInit(c, inside, notes, { enabled: true, writable: true, allowWrite: [".", scratch] });
+  assert.equal(c.ready, true, notes.join("\n"));
+  assert.notEqual(c.warn, WINDOWS_PROFILE_CONFLICT_WARN);
+  assert.equal(inside.inits.length, 1, "the runtime is asked");
+  assert.ok((inside.inits[0] as { filesystem: { allowWrite: string[] } }).filesystem.allowWrite.includes(scratch));
+  for (const root of ["C:\\Users\\me\\AppData\\Local\\Temp", "C:\\Users\\me\\AppData\\Local\\temp\\", "C:\\Users\\me\\AppData"]) {
+    const refused = fakeWindowsRuntime({ argv: passingProbe, profile: { ...grantedProfile, exclusions: ["C:\\Users\\me\\.ssh"] } });
+    const c2 = new SandboxController();
+    notes.length = 0;
+    await baseInit(c2, refused, notes, { enabled: true, writable: true, allowWrite: [".", root] });
+    assert.equal(c2.ready, false, root);
+    assert.equal(c2.warn, WINDOWS_PROFILE_CONFLICT_WARN, root);
+    assert.match(notes.join("\n"), /cannot grant write access to .*or the path is or holds your temporary directory/, root);
+    assert.deepEqual(refused.inits, [], root);
+  }
+});
+
 test("controller (win32): a grant the runtime would refuse degrades up front; so does a write root over a protected store; the runtime's own refusal is read too", async () => {
   const outdated = fakeWindowsRuntime({ argv: passingProbe, profile: { state: "outdated", reason: "made with an older exclusion list" } });
   const c = new SandboxController();

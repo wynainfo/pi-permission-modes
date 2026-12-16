@@ -223,9 +223,11 @@ profile is redundant and left out of the runtime's grants; a mode that
 names an excluded store on purpose (`"allowRead": ["~/.ssh"]`) gets it
 through the runtime's explicit read option, never as a write root. A
 project directory that is, or holds, an excluded store (your profile
-itself, `AppData`) cannot be granted write access: the footer says
+itself, `AppData`) cannot be granted write access, and neither can your
+temporary directory itself or a folder above it: the footer says
 `Windows sandbox off: a write root holds a protected store`; choose a
-narrower directory.
+narrower directory. A path inside the temporary directory, such as the
+session scratch directory under `%TEMP%\pi`, is granted as usual.
 
 `Windows sandbox: profile read grant needs /sandbox install` in the footer
 means the grant recorded on this machine is one the runtime refuses to

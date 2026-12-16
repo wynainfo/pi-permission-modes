@@ -1469,6 +1469,22 @@ export class SandboxController {
   }
 
   /**
+   * Whether a write root inside the profile is one the runtime refuses with
+   * the profile read grant: it is, lies inside or holds a protected store, or
+   * it is the temporary directory itself or a folder above it. A root inside
+   * the temporary directory (the session scratch dir under `%TEMP%\pi`) is
+   * granted as usual: the runtime's table allows it.
+   */
+  private writeConflict(abs: string, grant: WindowsProfileGrant): boolean {
+    const rel = this.profileRelation(abs, grant);
+    if (rel === "protected" || rel === "above") return true;
+    return grant.ungrantedOnly.some((x) => {
+      const r = profileExclusionRelation(abs, x);
+      return r === "equal" || r === "above";
+    });
+  }
+
+  /**
    * The loopback mode of the installed firewall set. Read from the WFP
    * status where it can be read (elevation is not needed for the install's
    * record); where it cannot, the dependency check compares `wanted` with
@@ -1622,15 +1638,16 @@ export class SandboxController {
     const { cfg, key, grants, exclusionReads, costly, writeConflicts } = this.computeConfig(profile);
     if (win) {
       if (writeConflicts.length > 0) {
-        // A write root that is, holds or lies inside a protected store cannot
-        // be granted at all: say which, instead of the runtime's refusal (the
+        // A write root that is, holds or lies inside a protected store, or
+        // that is or holds the temporary directory, cannot be granted at
+        // all: say which, instead of the runtime's refusal (the
         // runtime still checks, with the paths resolved, and the catch below
         // reads its answer).
         this.ready = false;
         this.warn = WINDOWS_PROFILE_CONFLICT_WARN;
         if (this.hasUI) {
           this.notifyFn(
-            `permission-mode: the sandbox cannot grant write access to ${writeConflicts.join(", ")}: the profile read grant protects a credential store there (or beneath it), so the runtime refuses the session. ` +
+            `permission-mode: the sandbox cannot grant write access to ${writeConflicts.join(", ")}: the profile read grant protects a credential store there (or beneath it), or the path is or holds your temporary directory, so the runtime refuses the session. ` +
               `Choose a narrower project directory, or take the path out of allowWrite; see ${docRef("windowsProfile")}`,
           );
         }
@@ -1836,7 +1853,7 @@ export class SandboxController {
           if (rel === "protected" || rel === "ungranted") kept.push(p);
         }
         allowRead = kept;
-        writeConflicts = fs.allowWrite.map(abs).filter((a) => !isOutsideWin(home, a) && this.profileRelation(a, grant) !== "none");
+        writeConflicts = fs.allowWrite.map(abs).filter((a) => !isOutsideWin(home, a) && this.writeConflict(a, grant));
       }
       grants = [...allowRead, ...fs.allowWrite].map(abs);
       // Denies outside every grant would walk the profile for nothing; with

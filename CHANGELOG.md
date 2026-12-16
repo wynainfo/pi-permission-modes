@@ -47,6 +47,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   such as `--- which node/npm ---`) was read as a flag with a glued path
   (`/npm`) and prompted as a path outside the project. Only a flag-shaped
   token (`-C/etc`, `-I/usr/include`) carries a glued path now.
+- Windows: with the profile read grant, the sandbox never came up. The
+  session scratch directory under `%TEMP%\pi` was refused as a write root
+  ("a write root holds a protected store"), although the runtime grants a
+  path inside the temporary directory. Only the temporary directory itself
+  and a folder above it are refused now, as the runtime does
+  ([#38](https://github.com/wynainfo/pi-permission-modes/issues/38)).
 
 ## [2.7.2]
 
