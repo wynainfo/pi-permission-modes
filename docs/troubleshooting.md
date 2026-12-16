@@ -200,7 +200,10 @@ tools installed for your user alone run, and npm, pip, NuGet, Maven, Gradle
 and git find your configuration, feed sign-ins included. The grant is per
 machine and user, not per project or mode: every sandboxed session on the
 machine reads the profile until `/sandbox uninstall` (or `/sandbox install`
-answered No). On a shared machine answer No; the sandbox then reads the
+answered No, which removes a grant an earlier install recorded; that takes
+minutes, like the grant, and fails while another pi session runs a
+sandboxed command: the result line then says the profile is still
+readable). On a shared machine answer No; the sandbox then reads the
 project and the known tool roots only, as before.
 
 The install also records the denied paths of your global config's modes

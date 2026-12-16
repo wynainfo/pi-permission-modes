@@ -1566,9 +1566,16 @@ export class SandboxController {
       });
       if (r.cancelled) return "Windows sandbox install cancelled (the UAC prompt was dismissed).";
       const grant = r.profileGrant;
+      // Answered No: skipProfileGrant only leaves the grant unapplied by this
+      // run; one recorded by an earlier install stays until it is forgotten.
+      const removed = c.profileGrant ? undefined : await this.forgetProfileGrant(rt, srtWin, c.onStage);
       outcome =
         ` Loopback ${c.allowLoopback ? "open" : "closed"}; your profile ${
-          grant?.applied ? "readable to sandboxed commands (minus credential stores)" : `not readable (${grant?.reason ?? (c.profileGrant ? "no grant reported" : "skipped")})`
+          grant?.applied
+            ? "readable to sandboxed commands (minus credential stores)"
+            : removed?.error
+              ? `still readable: the grant from an earlier install could not be removed (${removed.error}). Close the other pi sessions and run /sandbox install again, or /sandbox uninstall`
+              : `not readable (${removed?.forgotten ? "the grant from an earlier install was removed" : (grant?.reason ?? (c.profileGrant ? "no grant reported" : "skipped"))})`
         }.`;
     } else {
       await this.reset(); // drop this session's permission entries before the account goes away
@@ -1583,6 +1590,28 @@ export class SandboxController {
     return action === "install"
       ? `Windows sandbox installed, but not active: ${this.warn ?? "unknown"}.${outcome}`
       : "Windows sandbox removed; the sandboxed modes ask before every bash command.";
+  }
+
+  /**
+   * Remove a profile read grant that an earlier install recorded, for an
+   * install answered No. Nothing to do when none is recorded. The runtime
+   * refuses while a sandboxed command of another session runs
+   * (`kept_grants_in_use`); that comes back as `error`, for the status line.
+   */
+  private async forgetProfileGrant(
+    rt: SandboxRuntime,
+    srtWin: ReturnType<SandboxRuntime["resolveSrtWin"]>,
+    onStage?: (s: string) => void,
+  ): Promise<{ forgotten: boolean; error?: string }> {
+    try {
+      const status = await rt.getWindowsProfileReadStatusAsync({ srtWin });
+      if (status.state === "none") return { forgotten: false };
+      onStage?.("removing the profile read grant of an earlier install, minutes");
+      await rt.forgetWindowsProfileReadAsync({ srtWin });
+      return { forgotten: true };
+    } catch (err) {
+      return { forgotten: false, error: errMsg(err) };
+    }
   }
 
   /**
