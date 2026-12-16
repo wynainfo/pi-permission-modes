@@ -47,6 +47,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   such as `--- which node/npm ---`) was read as a flag with a glued path
   (`/npm`) and prompted as a path outside the project. Only a flag-shaped
   token (`-C/etc`, `-I/usr/include`) carries a glued path now.
+- Windows: `/sandbox install` answered No left a profile read grant from an
+  earlier install in place, while the result line said the profile was not
+  readable. It now removes that grant, and says so; if the runtime refuses
+  (another session's sandboxed command is running), the line says the
+  profile is still readable
+  ([#39](https://github.com/wynainfo/pi-permission-modes/issues/39)).
 
 ## [2.7.2]
 
