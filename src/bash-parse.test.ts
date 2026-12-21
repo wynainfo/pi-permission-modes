@@ -226,7 +226,7 @@ test("analyzeBash: real grammar sees through wrappers and shell -c (skips if WAS
 
 // --- redirects, heredocs, tests (fake trees mirroring tree-sitter-bash) -------
 
-test("extractCommands: redirect targets join the command's args; $(< file) and [[ ]] become pseudo-commands", () => {
+test("extractCommands: output redirects ride in redirects with their operator; input targets join args; $(< file) and [[ ]] become pseudo-commands", () => {
   const redirect = (op: string, target: string) => node("file_redirect", `${op} ${target}`, [node(op, op), word(target)]);
   const tree = program(
     node("redirected_statement", "", [cmd("echo", "x"), redirect(">", "/etc/evil")]),
@@ -235,12 +235,12 @@ test("extractCommands: redirect targets join the command's args; $(< file) and [
     node("test_command", "", [node("[[", "[["), node("unary_expression", "", [node("test_operator", "-f"), word("/etc/shadow")]), node("]]", "]]")]),
   );
   const cmds = extractCommands(tree);
-  assert.deepEqual(cmds.map((c) => [c.name, c.args]), [
-    ["echo", ["x", "/etc/evil"]],
-    ["cat", ["/etc/hostname", "/dev/null"]],
-    ["echo", ["$(< /etc/passwd)"]],
-    ["", ["/etc/passwd"]],
-    ["[[", ["/etc/shadow"]],
+  assert.deepEqual(cmds.map((c) => [c.name, c.args, c.redirects ?? null]), [
+    ["echo", ["x"], [{ op: ">", target: "/etc/evil" }]],
+    ["cat", ["/etc/hostname"], [{ op: "2>", target: "/dev/null" }]],
+    ["echo", ["$(< /etc/passwd)"], null],
+    ["", ["/etc/passwd"], null],
+    ["[[", ["/etc/shadow"], null],
   ]);
   assert.equal(cmds[3].isNested, true);
   const root = "/home/u/proj";
@@ -248,6 +248,28 @@ test("extractCommands: redirect targets join the command's args; $(< file) and [
   assert.match(outsideReasonFromCommands([cmds[3]], root) ?? "", /\/etc\/passwd/);
   assert.match(outsideReasonFromCommands([cmds[4]], root) ?? "", /\/etc\/shadow/);
   assert.equal(outsideReasonFromCommands([{ name: "cat", args: ["x", "/dev/null"], isNested: false }], root), undefined);
+});
+
+test("extractCommands: every output redirect operator is recorded; fd duplication is not", () => {
+  const redirect = (op: string, target: string) => node("file_redirect", `${op} ${target}`, [node(op, op), word(target)]);
+  const fdDup = node("file_redirect", "2>&1", [node("file_descriptor", "2"), node(">&", ">&"), node("file_descriptor", "1")]);
+  const tree = program(
+    node("redirected_statement", "", [cmd("cat", "a"), redirect(">>", "log"), redirect("&>", "all"), fdDup]),
+  );
+  const cmds = extractCommands(tree);
+  assert.deepEqual(cmds[0].args, ["a"]);
+  assert.deepEqual(cmds[0].redirects, [
+    { op: ">>", target: "log" },
+    { op: "&>", target: "all" },
+  ]);
+});
+
+test("policyAliases: redirect operators ride along on every alias spelling", () => {
+  const c: BashCommand = { name: "time", args: ["cat", "a"], isNested: false, redirects: [{ op: ">", target: "b" }] };
+  const aliases = policyAliases(c);
+  assert.ok(aliases.includes("cat a > b"), aliases.join(" | "));
+  const abs: BashCommand = { name: "/usr/bin/cat", args: ["a"], isNested: false, redirects: [{ op: ">", target: "b" }] };
+  assert.ok(policyAliases(abs).includes("cat a > b"));
 });
 
 test("extractCommands: a heredoc body attaches to its command and is expanded when the command is a shell", () => {
@@ -330,6 +352,17 @@ test("analyzeBash: real grammar sees redirects, heredoc scripts, eval, and find 
   assert.deepEqual(esc.commands[0].pathTokens, [".env"]);
   const plain = await analyzeBash("cat .env", root);
   assert.equal(plain.commands[0].pathTokens, undefined);
+  // Output redirects keep their operator; the target is path-judged like an arg.
+  const redir = await analyzeBash("cat a > b", root);
+  assert.deepEqual(redir.commands[0].args, ["a"]);
+  assert.deepEqual(redir.commands[0].redirects, [{ op: ">", target: "b" }]);
+  const redirEsc = await analyzeBash("cat a > .en\\v", root);
+  assert.deepEqual(redirEsc.commands[0].pathTokens, [".env"]);
+  const fdDup = await analyzeBash("grep x a 2>&1", root);
+  assert.equal(fdDup.commands[0].redirects, undefined);
+  const input = await analyzeBash("cat < in.txt", root);
+  assert.deepEqual(input.commands[0].args, ["in.txt"]);
+  assert.equal(input.commands[0].redirects, undefined);
 });
 
 test("escapingPaths / escapeTargetFromReason: every out-of-project path a chain reaches, resolved", () => {

@@ -139,6 +139,32 @@ test("decideBashCommand: bash surface matches the joined name+args string", () =
   assert.equal(decideBashCommand(m, "sudo", ["rm", "-rf", "/"]), "deny");
 });
 
+test("decideBashCommand: output redirects keep their operator, so a whitelist can re-ask writes", () => {
+  const m = mode({ path: { "*": "allow" }, bash: { "*": "ask", "cat*": "allow", "cat*>*": "ask" } });
+  assert.equal(decideBashCommand(m, "cat", ["a"]), "allow");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: ">", target: "b" }]), "ask");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: ">>", target: "b" }]), "ask");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: "2>", target: "b" }]), "ask");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: "&>", target: "b" }]), "ask");
+  // fd duplication (`2>&1`) records no redirect: still the plain read.
+  assert.equal(decideBashCommand(m, "cat", ["a"]), "allow");
+  // The chain takes the most restrictive command.
+  assert.equal(
+    decideBashChain(m, [
+      { name: "cat", args: ["a"] },
+      { name: "cat", args: ["b"], redirects: [{ op: ">", target: "c" }] },
+    ]),
+    "ask",
+  );
+});
+
+test("decideBashCommand: path gate still binds redirect targets (operator or not)", () => {
+  const m = mode({ path: { "*": "allow", "*.env": "deny" }, bash: { "*": "allow" } });
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: ">", target: ".env" }]), "deny");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: ">", target: "config/prod.env" }]), "deny");
+  assert.equal(decideBashCommand(m, "cat", ["a"], [], [], [{ op: ">", target: "out.txt" }]), "allow");
+});
+
 test("decideBashCommand: a newline in an argument cannot downgrade ask/deny to allow", () => {
   // The bash layer must keep matching when the joined "name args…" string
   // spans lines; otherwise the per-token path layer alone decides ("allow").

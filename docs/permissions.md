@@ -63,9 +63,13 @@ contains, including ones nested in `$(...)`, backticks, subshells, and
 `sh|bash -c '...'` scripts (re-parsed recursively), is judged separately
 against the `bash` patterns and the `path` gate, against the joined command
 and each token, so `"path": { "*.env": "deny" }` blocks `cat .env` wherever
-the target appears. The chain's decision is the most restrictive of its
-commands. Aliases are considered too: `"sudo*": "deny"` catches
-`/usr/bin/sudo id` and `time sudo id`.
+the target appears. Output redirects keep their operator in the joined
+command the `bash` patterns match (`cat a > b`), so a read-only whitelist can
+re-ask writes: `"cat*": "allow", "cat*>*": "ask"`. Input redirects (`< file`)
+and fd duplication (`2>&1`) are not writes and stay invisible to the `bash`
+surface; their targets are still path-judged. The chain's decision is the
+most restrictive of its commands. Aliases are considered too: `"sudo*": "deny"`
+catches `/usr/bin/sudo id` and `time sudo id`.
 
 Independently of the policy, the analysis detects escapes: a path outside
 the project (and outside the sandbox-writable roots and the mode's
