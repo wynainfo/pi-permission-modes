@@ -63,6 +63,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and appends the command otherwise; the variable name comes from pi's
   exported `SHELL_COMMAND_ENV_VAR` where the installed version has it, with
   the literal as fallback.
+- **A background shell on Windows writes its output to the log again.** Git
+  Bash (the MSYS2 runtime) cannot write the log file descriptor that Node
+  opened and handed over: the write fails with `Bad file descriptor`, the
+  shell exits 1 and the log stays empty. On Windows both launchers now give
+  the child pipes and Node appends the bytes to the same log file, so
+  `bash_output` returns the output while the shell runs and after it ends.
+  Everywhere else the child keeps writing the log file itself.
 
 ## [2.7.2]
 

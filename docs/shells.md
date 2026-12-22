@@ -170,6 +170,10 @@ the `expose` parameter stays as it is.
 
 ## Limits
 
+- On Windows the shell's output reaches the log through pipes, because Git
+  Bash cannot write the log file handle Node inherited ("Bad file
+  descriptor", exit 1, an empty log). The log keeps its content and its
+  place; the bytes arrive as the shell writes them.
 - The log file grows without a cap; `bash_output` caps what one read
   returns (64 KB) and says how much it skipped. The scratch directory is
   swept with the session's other files.

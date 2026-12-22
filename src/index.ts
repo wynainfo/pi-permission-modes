@@ -48,12 +48,12 @@
 import { Type, type TSchema } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as piSdk from "@earendil-works/pi-coding-agent";
-import { createBashTool, getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
-import { spawn } from "node:child_process";
+import { createBashTool, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { effectiveClassifier, effectiveShells } from "./config-load.ts";
 import { type AdoptedRuntime, killWindowsTree, processViolations } from "./sandbox.ts";
 import { type ExposeEntry, formatEntry, INBOUND_FILE, INBOUND_SOURCE, InboundRouter, inboundPrelude, parseExpose, RELAY_FILE, RELAY_SOURCE, startRelays, withRelay } from "./shells/relay.ts";
 import { describeShell, PROFILE_CHANGED_REASON, readLog, type ShellLaunchArgs, ShellManager, type ShellRecord, STOP_SIGNALS, type StopSignal, tailLines } from "./shells/shells.ts";
+import { launchHostShell } from "./shells/host-launch.ts";
 import { createShellTools } from "./shells/tools.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Text } from "@earendil-works/pi-tui";
@@ -1458,23 +1458,9 @@ export default async function (pi: ExtensionAPI) {
           }
         }
       : async ({ command: cmd, cwd, logFd }: ShellLaunchArgs) => {
-          const sh = getShellConfig();
-          // Windows Git Bash carries the command in PI_BASH_COMMAND
-          // (commandTransport "env"): bash parses its own command line with the
-          // Cygwin runtime, which truncates long or multi-line commands, so pi
-          // passes the command through the environment instead. Appending it to
-          // argv there reaches a runner that expects the variable and exits 127.
-          const env = hostRunEnv(process.env);
-          const args = [...sh.args];
-          const transport = (sh as { commandTransport?: string }).commandTransport;
-          if (transport === "env") {
-            // pi exports the variable's name in newer builds; older ones know
-            // only the literal, so fall back to it.
-            const commandEnvVar = (piSdk as { SHELL_COMMAND_ENV_VAR?: string }).SHELL_COMMAND_ENV_VAR ?? "PI_BASH_COMMAND";
-            env[commandEnvVar] = cmd;
-          } else args.push(cmd);
-          const child = spawn(sh.shell, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", logFd, logFd] });
-          child.unref();
+          // The host launcher resolves the shell through pi's getShellConfig()
+          // and passes the command the way pi's bash tool does.
+          const child = launchHostShell({ command: cmd, cwd, logFd, env: hostRunEnv(process.env) });
           return { child, sandboxed: false };
         };
     const r = await shells.start(command, launch, { timeoutSeconds: timeout });
