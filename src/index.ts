@@ -1348,7 +1348,11 @@ export default async function (pi: ExtensionAPI) {
         : null;
       const p = params as { command: string; timeout?: number; run_in_background?: boolean; expose?: unknown };
       if (p.run_in_background === true) return startBackgroundShell(p.command, p.timeout, p.expose, ops, m);
-      if (p.expose !== undefined) {
+      // Some models send `expose: []` on every bash call; an empty list exposes
+      // nothing, so treat it as absent. A populated list, or a value that is not
+      // a list at all, still refuses here: expose belongs to a background shell.
+      const exposeListed = Array.isArray(p.expose) && p.expose.length > 0;
+      if (p.expose !== undefined && (exposeListed || !Array.isArray(p.expose))) {
         return { content: [{ type: "text" as const, text: "expose applies to a background shell only: pass run_in_background: true with it (a foreground command's server ends with the command)." }], details: {} };
       }
       if (!ops) return localBash.execute(id, params, signal, onUpdate);
@@ -1455,7 +1459,21 @@ export default async function (pi: ExtensionAPI) {
         }
       : async ({ command: cmd, cwd, logFd }: ShellLaunchArgs) => {
           const sh = getShellConfig();
-          const child = spawn(sh.shell, [...sh.args, cmd], { cwd, env: hostRunEnv(process.env), detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", logFd, logFd] });
+          // Windows Git Bash carries the command in PI_BASH_COMMAND
+          // (commandTransport "env"): bash parses its own command line with the
+          // Cygwin runtime, which truncates long or multi-line commands, so pi
+          // passes the command through the environment instead. Appending it to
+          // argv there reaches a runner that expects the variable and exits 127.
+          const env = hostRunEnv(process.env);
+          const args = [...sh.args];
+          const transport = (sh as { commandTransport?: string }).commandTransport;
+          if (transport === "env") {
+            // pi exports the variable's name in newer builds; older ones know
+            // only the literal, so fall back to it.
+            const commandEnvVar = (piSdk as { SHELL_COMMAND_ENV_VAR?: string }).SHELL_COMMAND_ENV_VAR ?? "PI_BASH_COMMAND";
+            env[commandEnvVar] = cmd;
+          } else args.push(cmd);
+          const child = spawn(sh.shell, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", logFd, logFd] });
           child.unref();
           return { child, sandboxed: false };
         };
