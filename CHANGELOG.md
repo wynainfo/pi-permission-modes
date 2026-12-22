@@ -47,6 +47,29 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   such as `--- which node/npm ---`) was read as a flag with a glued path
   (`/npm`) and prompted as a path outside the project. Only a flag-shaped
   token (`-C/etc`, `-I/usr/include`) carries a glued path now.
+- **A foreground `bash` call with `"expose": []` no longer fails on Windows.**
+  The foreground branch rejected every present `expose`, and an empty list is a
+  present value. Models that send `"expose": []` on each bash call (observed
+  with gpt-6-sol and gpt-6-terra) therefore lost every foreground command to
+  the "expose applies to a background shell only" refusal, although
+  `parseExpose([])` accepts an empty list. An empty array now counts as
+  absent: a non-empty list, or a value that is not an array, still refuses.
+- **Background shells on Windows start instead of exiting 127.** The
+  unsandboxed launch appended the command to the shell's argv. Pi's
+  `getShellConfig()` reports `commandTransport: "env"` for Windows Git Bash
+  (`args: ["-c", <runner>]`): the runner reads the command from
+  `PI_BASH_COMMAND` and fails with `pi: the command was not passed` when argv
+  carries it. The launch now sets that variable when the transport is `env`
+  and appends the command otherwise; the variable name comes from pi's
+  exported `SHELL_COMMAND_ENV_VAR` where the installed version has it, with
+  the literal as fallback.
+- **A background shell on Windows writes its output to the log again.** Git
+  Bash (the MSYS2 runtime) cannot write the log file descriptor that Node
+  opened and handed over: the write fails with `Bad file descriptor`, the
+  shell exits 1 and the log stays empty. On Windows both launchers now give
+  the child pipes and Node appends the bytes to the same log file, so
+  `bash_output` returns the output while the shell runs and after it ends.
+  Everywhere else the child keeps writing the log file itself.
 
 ## [2.7.2]
 

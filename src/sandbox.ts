@@ -16,6 +16,7 @@ import type { BashOperations } from "@earendil-works/pi-coding-agent";
 import { docRef } from "./docs.ts";
 import { withGitHubTokenHelper } from "./git-auth.ts";
 import { type SandboxConfig, profileToConfig, readOnlyOverride } from "./config-load.ts";
+import { backgroundStdio } from "./shells/shells.ts";
 import { gitDirsOf } from "./paths.ts";
 import { expandHome } from "./resolve.ts";
 import { expandWinEnv, findGitBash, gitConfigMasked, gitIdentityEnv, grantReadExecute, LAUNCH_ERROR_PREFIX, parseProbe, probeAdvice, probeNotice, probeProblem, probeScript, probeTargets, profileExclusionRelation, readAcl, readGitIdentity, sandboxAceIn, stageGitConfig, stageSrtWin, windowsEnvExports, windowsEnvFile, windowsErrorRef, windowsGitEnv, windowsScript } from "./sandbox-win.ts";
@@ -565,7 +566,10 @@ export function createWindowsSandboxedBashOps(
         removeFiles();
       };
       try {
-        const child = spawn(argv[0], argv.slice(1), { cwd, env: spawnEnv, shell: false, windowsHide: true, stdio: ["ignore", shellOpts.logFd, shellOpts.logFd] });
+        // The Windows sandbox child gets pipes, not the log descriptor: the
+        // MSYS2 runtime cannot write a descriptor Node inherited, and the log
+        // would stay empty. Node appends the piped bytes to the same log.
+        const child = spawn(argv[0], argv.slice(1), { cwd, env: spawnEnv, shell: false, windowsHide: true, stdio: backgroundStdio(shellOpts.logFd) });
         child.unref();
         return { child, commandId, onClose };
       } catch (err) {

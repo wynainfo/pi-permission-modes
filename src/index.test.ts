@@ -474,6 +474,20 @@ test("background shells: expose is checked everywhere and relayed on Linux only 
   }
 });
 
+// 给定前台 bash 调用带空的 expose 列表，当模型总是发送 expose: [] 时，命令必须照常执行而不是被拒绝。
+test("background shells: an empty expose list on a foreground call is no expose at all", { skip }, async () => {
+  const h = await setup();
+  try {
+    await h.perm("yolo");
+    // 空数组暴露不了任何端口，parseExpose([]) 也接受它：前台调用必须放行。
+    assert.doesNotMatch(await runTool(h, "bash", { command: "echo hi", expose: [] }), /expose applies to a background shell only/);
+    // 非数组的值仍被拒绝：它不是「空列表」，而是形状不对的输入。
+    assert.match(await runTool(h, "bash", { command: "echo hi", expose: "8123" }), /expose applies to a background shell only/);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("default mode: reads free, writes prompt, protected paths hard-block", { skip }, async () => {
   const h = await setup();
   try {

@@ -48,12 +48,12 @@
 import { Type, type TSchema } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import * as piSdk from "@earendil-works/pi-coding-agent";
-import { createBashTool, getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
-import { spawn } from "node:child_process";
+import { createBashTool, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { effectiveClassifier, effectiveShells } from "./config-load.ts";
 import { type AdoptedRuntime, killWindowsTree, processViolations } from "./sandbox.ts";
 import { type ExposeEntry, formatEntry, INBOUND_FILE, INBOUND_SOURCE, InboundRouter, inboundPrelude, parseExpose, RELAY_FILE, RELAY_SOURCE, startRelays, withRelay } from "./shells/relay.ts";
 import { describeShell, PROFILE_CHANGED_REASON, readLog, type ShellLaunchArgs, ShellManager, type ShellRecord, STOP_SIGNALS, type StopSignal, tailLines } from "./shells/shells.ts";
+import { launchHostShell } from "./shells/host-launch.ts";
 import { createShellTools } from "./shells/tools.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Text } from "@earendil-works/pi-tui";
@@ -1348,7 +1348,11 @@ export default async function (pi: ExtensionAPI) {
         : null;
       const p = params as { command: string; timeout?: number; run_in_background?: boolean; expose?: unknown };
       if (p.run_in_background === true) return startBackgroundShell(p.command, p.timeout, p.expose, ops, m);
-      if (p.expose !== undefined) {
+      // Some models send `expose: []` on every bash call; an empty list exposes
+      // nothing, so treat it as absent. A populated list, or a value that is not
+      // a list at all, still refuses here: expose belongs to a background shell.
+      const exposeListed = Array.isArray(p.expose) && p.expose.length > 0;
+      if (p.expose !== undefined && (exposeListed || !Array.isArray(p.expose))) {
         return { content: [{ type: "text" as const, text: "expose applies to a background shell only: pass run_in_background: true with it (a foreground command's server ends with the command)." }], details: {} };
       }
       if (!ops) return localBash.execute(id, params, signal, onUpdate);
@@ -1454,9 +1458,9 @@ export default async function (pi: ExtensionAPI) {
           }
         }
       : async ({ command: cmd, cwd, logFd }: ShellLaunchArgs) => {
-          const sh = getShellConfig();
-          const child = spawn(sh.shell, [...sh.args, cmd], { cwd, env: hostRunEnv(process.env), detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", logFd, logFd] });
-          child.unref();
+          // The host launcher resolves the shell through pi's getShellConfig()
+          // and passes the command the way pi's bash tool does.
+          const child = launchHostShell({ command: cmd, cwd, logFd, env: hostRunEnv(process.env) });
           return { child, sandboxed: false };
         };
     const r = await shells.start(command, launch, { timeoutSeconds: timeout });

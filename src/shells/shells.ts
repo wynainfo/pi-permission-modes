@@ -11,8 +11,8 @@
  * a `ShellLauncher`, and how the model is told about an exit as `notify`.
  */
 
-import type { ChildProcess } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import type { ChildProcess, StdioOptions } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 
 export type ShellStatus = "running" | "exited" | "killed" | "stopped" | "failed";
@@ -68,6 +68,22 @@ export interface ShellLaunchArgs {
 
 /** Starts the process for a shell: stdout and stderr go to `logFd`, nothing is read from stdin. */
 export type ShellLauncher = (opts: ShellLaunchArgs) => Promise<LaunchedShell>;
+
+/**
+ * The stdio of a background shell: the log file descriptor, or pipes.
+ *
+ * On Windows the child gets pipes instead of the descriptor: the MSYS2
+ * runtime (Git Bash) cannot write a descriptor that Node opened and handed
+ * over — the write fails with "Bad file descriptor", the shell exits 1 and
+ * the log stays empty. The output comes back through the pipes instead, and
+ * `ShellManager` appends it to the same log file (see `forwardOutput`), so the
+ * log keeps its content, its place and its streaming behaviour.
+ *
+ * Everywhere else the child writes the log file itself, as before.
+ */
+export function backgroundStdio(logFd: number, platform: NodeJS.Platform = process.platform): StdioOptions {
+  return platform === "win32" ? ["ignore", "pipe", "pipe"] : ["ignore", logFd, logFd];
+}
 
 export interface ShellManagerOptions {
   /** `<scratch>/shells`; each shell gets a folder below it. */
@@ -342,6 +358,9 @@ export class ShellManager {
     if (launched.ports?.length) record.ports = launched.ports;
     live.child = child;
     live.commandId = launched.commandId;
+    // A launcher that gave the child pipes (Windows) streams its output back
+    // here; Node appends it to the log file.
+    this.forwardOutput(live, child);
     this.writeMeta(live);
     child.on("error", (err) => {
       this.append(live, `\n[permission-mode] background shell failed: ${err.message}\n`);
@@ -375,9 +394,36 @@ export class ShellManager {
   }
 
   private append(live: LiveShell, text: string): void {
+    this.appendBytes(live, Buffer.from(text, "utf8"));
+  }
+
+  /**
+   * Append the output of a child that was given pipes to its log file.
+   *
+   * The bytes go to the log unchanged (binary and UTF-8 alike) and arrive
+   * while the shell runs, so the log still grows as the shell works and
+   * `bash_output` on a running shell still shows what has been written.
+   *
+   * A launcher that gave the child the log descriptor itself (Linux/macOS)
+   * has no streams here and is left untouched.
+   */
+  private forwardOutput(live: LiveShell, child: ChildProcess): void {
+    for (const stream of [child.stdout, child.stderr]) {
+      if (!stream) continue;
+      stream.on("data", (chunk: Buffer) => this.appendBytes(live, chunk));
+    }
+  }
+
+  /** Append raw bytes to the log file, byte for byte. */
+  private appendBytes(live: LiveShell, chunk: Buffer): void {
     if (live.logFd === undefined) return;
+    let written = 0;
     try {
-      writeFileSync(live.logFd, text);
+      while (written < chunk.length) {
+        const n = writeSync(live.logFd, chunk, written, chunk.length - written);
+        if (n <= 0) break;
+        written += n;
+      }
     } catch {
       // the log may be gone
     }
