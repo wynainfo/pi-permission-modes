@@ -256,7 +256,7 @@
         },
         "bash": {
           "$ref": "#/$defs/surfaceValue",
-          "description": "Matched per extracted command (name + args)."
+          "description": "Matched per extracted command (name + args + output redirects as `op target`, e.g. `cat a > b`)."
         },
         "web_search": {
           "$ref": "#/$defs/surfaceValue"

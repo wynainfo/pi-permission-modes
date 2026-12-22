@@ -24,7 +24,7 @@
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
-import type { BashCommand } from "../bash-parse.ts";
+import { redirectTargets, type BashCommand } from "../bash-parse.ts";
 import { expandHome } from "../resolve.ts";
 import type { JudgedAction } from "./verdict.ts";
 
@@ -101,7 +101,7 @@ function checkBash(command: string, commands: readonly BashCommand[], outside: r
   const agentDir = abs(ctx.root, ctx.agentDir);
   for (const c of commands) {
     const name = path.basename(c.name);
-    const tokens = [...c.args, ...(c.pathTokens ?? [])].map(stripQuotes);
+    const tokens = [...c.args, ...redirectTargets(c), ...(c.pathTokens ?? [])].map(stripQuotes);
     if (name === "git" && c.args.includes("push") && c.args.some((a) => a === "-f" || a.startsWith("--force") || /^\+\S/.test(a))) {
       return { refuse: "The command force-pushes (rewrites published git history); only the user can approve that.", facts };
     }

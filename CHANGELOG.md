@@ -40,6 +40,14 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The stock `cycleOrder` is `default, plan, build, auto, yolo`. A global
   config that pins its own order keeps it; the defaults audit names the
   change once.
+- Bash policy patterns now see output redirects with their operator: the
+  joined command a `bash` pattern matches is `name args… > target` instead of
+  `name args… target`. A read-only whitelist can re-ask writes
+  (`"cat*": "allow", "cat*>*": "ask"`); before, `cat a > b` and `cat a b`
+  matched identically and a whitelisted command could overwrite a file
+  without a prompt. Input redirects (`< file`) stay in args, fd duplication
+  (`2>&1`) is not recorded, and redirect targets are path-judged exactly as
+  before (path gate, escape detection, Auto-mode pre-checks).
 
 ### Fixed
 

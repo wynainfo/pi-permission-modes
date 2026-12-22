@@ -152,7 +152,7 @@ until the shipped defaults change again.
         "external_directory": "ask",                // the out-of-project boundary
         "read": "allow", "grep": "allow", "find": "allow", "ls": "allow",
         "write": "ask", "edit": "ask",
-        "bash": { "*": "ask", "sudo*": "deny" },    // matched per command (name + args)
+        "bash": { "*": "ask", "sudo*": "deny" },    // matched per command (name + args + output redirects, e.g. `cat a > b`)
         "web_search": "ask",
         "tool": "allow",                            // any non-builtin/extension tool, by name
         "skill": "allow"                            // skills, by name

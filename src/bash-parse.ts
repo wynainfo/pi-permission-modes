@@ -35,16 +35,35 @@ import {
 import { winPathCandidate } from "./win-paths.ts";
 import { bashPathEscapes, SAFE_OUTSIDE_RE } from "./paths.ts";
 
+/** An output redirect: operator text (`>`, `>>`, `2>`, `&>`, …) and target word. */
+export interface BashRedirect {
+  op: string;
+  target: string;
+}
+
+/** Bare targets of a command's output redirects, for path judging. */
+export function redirectTargets(c: BashCommand): string[] {
+  return (c.redirects ?? []).map((r) => r.target);
+}
+
 /** One command extracted from a bash line. */
 export interface BashCommand {
   /** Command head, e.g. "git", "sudo", "cat". */
   name: string;
-  /** Remaining tokens (args), quotes stripped. Redirect targets are appended. */
+  /** Remaining tokens (args), quotes stripped. Input-redirect targets (`< file`) are appended; output redirects ride in `redirects`. */
   args: string[];
   /** True when the command sits inside `$(...)`, backticks, or a subshell. */
   isNested: boolean;
   /** Body of a heredoc attached to this command (`cmd <<EOF … EOF`), if any. */
   heredoc?: string;
+  /**
+   * Output redirects with their operator (`> out`, `>> log`, `2> err`,
+   * `&> all`). The targets are path-judged like args, but ride separately so
+   * the bash policy surface sees the operator: `cat a > b` matches `"cat*>*"`
+   * while `cat a` does not. Input redirects stay in `args`; fd duplication
+   * (`2>&1`) has no file target and is not recorded.
+   */
+  redirects?: BashRedirect[];
   /**
    * Alternative "name args…" spellings the bash policy surface is matched
    * against as well: the basename form of an absolute head (`/usr/bin/sudo id`
@@ -90,21 +109,38 @@ function redirectTarget(node: SyntaxNodeLike): string | undefined {
   return undefined;
 }
 
+/** The operator text of a `file_redirect` node: everything but the target word (`2` + `>` → `2>`, `&>`, `<`). */
+function redirectOp(node: SyntaxNodeLike): string {
+  return (node.children ?? [])
+    .filter((c) => !ARG_TYPES.has(c.type))
+    .map((c) => c.text)
+    .join("");
+}
+
+/** Record a `file_redirect`: output ops (`>`, `>>`, `2>`, `&>`, …) go to `redirects`, input (`<`) to `args`. */
+function recordRedirect(node: SyntaxNodeLike, cmd: BashCommand): void {
+  const t = redirectTarget(node);
+  if (t === undefined) return;
+  const op = redirectOp(node);
+  if (op.endsWith("&")) return; // fd duplication (`2>&1`, `>&-`): the target is a descriptor, not a file
+  if (op.includes(">")) (cmd.redirects ??= []).push({ op, target: t });
+  else cmd.args.push(t);
+}
+
 function parseCommand(node: SyntaxNodeLike, isNested: boolean): BashCommand {
-  let name = "";
-  const args: string[] = [];
+  const cmd: BashCommand = { name: "", args: [], isNested };
+  const args = cmd.args;
   for (const child of node.children ?? []) {
     if (child.type === "command_name") {
-      if (!name) name = child.text.trim();
+      if (!cmd.name) cmd.name = child.text.trim();
     } else if (ARG_TYPES.has(child.type)) {
       args.push(stripQuotes(child.text));
     } else if (child.type === "file_redirect") {
       // `cmd > /etc/x` inside the command node (grammar versions differ on placement)
-      const t = redirectTarget(child);
-      if (t !== undefined) args.push(t);
+      recordRedirect(child, cmd);
     }
   }
-  return { name, args, isNested };
+  return cmd;
 }
 
 /** All argument-like leaf words under a node (for `[[ … ]]` tests). */
@@ -119,7 +155,8 @@ function collectWords(node: SyntaxNodeLike, out: string[] = []): string[] {
 /**
  * Walk a CST (or fake tree) into the list of commands, marking nested ones.
  * A `redirected_statement` contributes its redirect targets to the wrapped
- * command's args and attaches a heredoc body; an orphan `file_redirect`
+ * command (output redirects with their operator in `redirects`, input targets
+ * in `args`) and attaches a heredoc body; an orphan `file_redirect`
  * (`$(< file)`) and a `test_command` (`[[ -f /etc/shadow ]]`) become
  * pseudo-commands with an empty or `[[` name so their paths are judged.
  */
@@ -134,8 +171,7 @@ export function extractCommands(root: SyntaxNodeLike): BashCommand[] {
         const cmd = parseCommand(cmdNode, inNest);
         for (const c of kids) {
           if (c.type === "file_redirect") {
-            const t = redirectTarget(c);
-            if (t !== undefined) cmd.args.push(t);
+            recordRedirect(c, cmd);
           } else if (c.type === "heredoc_redirect") {
             const body = (c.children ?? []).find((h) => h.type === "heredoc_body");
             if (body) cmd.heredoc = body.text;
@@ -258,21 +294,26 @@ export function isPrivilegeEscalation(c: BashCommand): boolean {
  */
 export function policyAliases(c: BashCommand): string[] {
   const out = new Set<string>();
-  const joined = (n: string, a: string[]) => [n, ...a].join(" ").trim();
+  const fmt = (rs: BashRedirect[] | undefined) => (rs ?? []).map((r) => `${r.op} ${r.target}`);
+  const joined = (n: string, a: string[], rs: BashRedirect[] | undefined = c.redirects) => [n, ...a, ...fmt(rs)].join(" ").trim();
   const original = joined(c.name, c.args);
   // Quote/escape-normalized spelling: `\git push`, `git pu""sh`, `$'/etc/x'`
   // must match the same patterns as their plain forms.
-  const norm = { name: normalizeBashToken(c.name), args: c.args.map(normalizeBashToken) };
+  const norm = {
+    name: normalizeBashToken(c.name),
+    args: c.args.map(normalizeBashToken),
+    redirects: c.redirects?.map((r) => ({ op: r.op, target: normalizeBashToken(r.target) })),
+  };
   for (const v of [c, norm]) {
-    const j = joined(v.name, v.args);
+    const j = joined(v.name, v.args, v.redirects);
     if (j !== original) out.add(j);
     const base = path.basename(v.name);
-    if (base !== v.name) out.add(joined(base, v.args));
+    if (base !== v.name) out.add(joined(base, v.args, v.redirects));
     const inner = unwrapCommand(v);
     if (inner.name !== v.name) {
-      out.add(joined(inner.name, inner.args));
+      out.add(joined(inner.name, inner.args, v.redirects));
       const innerBase = path.basename(inner.name);
-      if (innerBase !== inner.name) out.add(joined(innerBase, inner.args));
+      if (innerBase !== inner.name) out.add(joined(innerBase, inner.args, v.redirects));
     }
   }
   return [...out];
@@ -364,7 +405,7 @@ const PS_ENCODED_RE = /^-(e|ec|enc|encodedcommand)$/i;
  * sees as one string.
  */
 function scriptTokens(c: BashCommand): string[] {
-  const toks = [c.name, ...pathArgs(c.name, c.args)];
+  const toks = [c.name, ...pathArgs(c.name, c.args), ...redirectTargets(c)];
   if (!WIN_SHELL_RE.test(path.win32.basename(c.name))) return toks;
   for (const a of c.args) toks.push(...a.split(/[\s;|&(){}<>,=]+/).filter(Boolean));
   return toks;
@@ -517,7 +558,7 @@ export async function analyzeBash(
       // matching alike; attach policy aliases for wrapper/path heads.
       const commands = expandShellCommands((s) => parser.parse(s), parser.parse(command)).map((c) => {
         const aliases = policyAliases(c);
-        const raw = [c.name, ...c.args];
+        const raw = [c.name, ...c.args, ...redirectTargets(c)];
         const pathTokens = [...new Set(raw.map(normalizeBashToken).filter((t) => !raw.includes(t)))];
         return { ...c, ...(aliases.length ? { aliases } : {}), ...(pathTokens.length ? { pathTokens } : {}) };
       });

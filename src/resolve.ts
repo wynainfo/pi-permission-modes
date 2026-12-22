@@ -14,6 +14,7 @@
  */
 
 import os from "node:os";
+import type { BashRedirect } from "./bash-parse.ts";
 import { FILE_SURFACES, type Action, type ModeDef, type PatternValue, type Surface, type SurfaceValue } from "./schema.ts";
 
 const RANK: Record<Action, number> = { allow: 0, ask: 1, deny: 2 };
@@ -196,9 +197,14 @@ export function decideBashCommandDetailed(
   args: string[],
   aliases: readonly string[] = [],
   pathTokens: readonly string[] = [],
+  redirects: readonly BashRedirect[] = [],
 ): Decision | undefined {
-  const tokens = [name, ...args, ...pathTokens];
+  const targets = redirects.map((r) => r.target);
+  const tokens = [name, ...args, ...targets, ...pathTokens];
   const joined = tokens.join(" ").trim();
+  // The bash surface additionally sees each output redirect's operator, so
+  // `"cat*>*": "ask"` can re-ask a whitelisted `cat` that writes via `>`.
+  const bashJoined = [name, ...args, ...redirects.map((r) => `${r.op} ${r.target}`), ...pathTokens].join(" ").trim();
   const layers: (Decision | undefined)[] = [];
   const sources = mode.projectOverlay ? [mode.permission, mode.projectOverlay] : [mode.permission];
   // Layer order is load-bearing for the reason (not the action): the
@@ -208,7 +214,7 @@ export function decideBashCommandDetailed(
   for (const perm of sources) {
     layers.push(resolveSurfaceDetailed(perm.path, joined));
     for (const tok of tokens) layers.push(resolveSurfaceDetailed(perm.path, tok));
-    layers.push(resolveSurfaceDetailed(perm.bash, joined));
+    layers.push(resolveSurfaceDetailed(perm.bash, bashJoined));
     // Alternative spellings (basename of a path head, the command a wrapper
     // runs): a `"sudo*": "deny"` must catch `/usr/bin/sudo id` and `time sudo id`.
     for (const alt of aliases) layers.push(resolveSurfaceDetailed(perm.bash, alt));
@@ -220,7 +226,8 @@ export function decideBashCommandDetailed(
  * Decide the action for ONE extracted bash command (the tree-sitter path, where
  * each command in a chain is judged separately). Per source (base policy +
  * project tighten-only overlay), most-restrictive of:
- *   - the `bash` surface matched against the joined "name args…" string;
+ *   - the `bash` surface matched against the joined "name args… > target" string
+ *     (output redirects keep their operator; input targets ride in args);
  *   - the cross-cutting `path` gate matched against that same joined string
  *     (parity with the heuristic fallback, where `decide` folds `path` over the
  *     whole command line);
@@ -237,8 +244,9 @@ export function decideBashCommand(
   args: string[],
   aliases: readonly string[] = [],
   pathTokens: readonly string[] = [],
+  redirects: readonly BashRedirect[] = [],
 ): Action | undefined {
-  return decideBashCommandDetailed(mode, name, args, aliases, pathTokens)?.action;
+  return decideBashCommandDetailed(mode, name, args, aliases, pathTokens, redirects)?.action;
 }
 
 /**
@@ -248,12 +256,12 @@ export function decideBashCommand(
  */
 export function decideBashChainDetailed(
   mode: ModeDef,
-  commands: ReadonlyArray<{ name: string; args: string[]; aliases?: readonly string[]; pathTokens?: readonly string[] }>,
+  commands: ReadonlyArray<{ name: string; args: string[]; aliases?: readonly string[]; pathTokens?: readonly string[]; redirects?: readonly BashRedirect[] }>,
   fallback: Action = "ask",
 ): Decision {
   let result: Decision | undefined;
   for (const c of commands) {
-    const d = decideBashCommandDetailed(mode, c.name, c.args, c.aliases ?? [], c.pathTokens ?? []) ?? { action: fallback };
+    const d = decideBashCommandDetailed(mode, c.name, c.args, c.aliases ?? [], c.pathTokens ?? [], c.redirects ?? []) ?? { action: fallback };
     result = mostRestrictiveDetailed([result, d]);
   }
   return result ?? { action: fallback };
@@ -274,7 +282,7 @@ export function decideBashChainDetailed(
  */
 export function decideBashChain(
   mode: ModeDef,
-  commands: ReadonlyArray<{ name: string; args: string[]; aliases?: readonly string[]; pathTokens?: readonly string[] }>,
+  commands: ReadonlyArray<{ name: string; args: string[]; aliases?: readonly string[]; pathTokens?: readonly string[]; redirects?: readonly BashRedirect[] }>,
   fallback: Action = "ask",
 ): Action {
   return decideBashChainDetailed(mode, commands, fallback).action;
